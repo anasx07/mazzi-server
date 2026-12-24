@@ -1,0 +1,363 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type ToolStatus struct {
+	YtDlpAvailable  bool
+	YtDlpProgram    string
+	YtDlpPrefixArgs []string
+	YtDlpLabel      string
+	YtDlpVersion    string
+	FFmpegAvailable bool
+	FFmpegVersion   string
+}
+
+func probeCommand(program string, args ...string) (string, bool) {
+	cmd := exec.Command(program, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", false
+	}
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return "installed", true
+	}
+	line := strings.TrimSpace(strings.Split(text, "\n")[0])
+	return line, true
+}
+
+func DetectTools() ToolStatus {
+	st := ToolStatus{}
+
+	type candidate struct {
+		prog   string
+		prefix []string
+		label  string
+	}
+	candidates := []candidate{
+		{"yt-dlp", nil, "yt-dlp"},
+		{"py", []string{"-m", "yt_dlp"}, "py -m yt_dlp"},
+		{"python3", []string{"-m", "yt_dlp"}, "python3 -m yt_dlp"},
+		{"python", []string{"-m", "yt_dlp"}, "python -m yt_dlp"},
+	}
+
+	for _, c := range candidates {
+		args := append(append([]string{}, c.prefix...), "--version")
+		if ver, ok := probeCommand(c.prog, args...); ok {
+			st.YtDlpAvailable = true
+			st.YtDlpProgram = c.prog
+			st.YtDlpPrefixArgs = c.prefix
+			st.YtDlpLabel = c.label
+			st.YtDlpVersion = ver
+			break
+		}
+	}
+
+	if ver, ok := probeCommand("ffmpeg", "-version"); ok {
+		st.FFmpegAvailable = true
+		parts := strings.Fields(ver)
+		if len(parts) >= 3 {
+			st.FFmpegVersion = parts[2]
+		} else {
+			st.FFmpegVersion = ver
+		}
+	}
+
+	return st
+}
+
+// DownloadManager manages a bounded background yt-dlp worker queue.
+type DownloadManager struct {
+	mu    sync.RWMutex
+	store *Store
+	queue chan DownloadJob
+	jobs  map[string]DownloadJob
+}
+
+func NewDownloadManager(store *Store, workers int) *DownloadManager {
+	if workers < 1 {
+		workers = 1
+	}
+	m := &DownloadManager{
+		store: store,
+		queue: make(chan DownloadJob, 128),
+		jobs:  make(map[string]DownloadJob),
+	}
+	for i := 0; i < workers; i++ {
+		go m.worker()
+	}
+	return m
+}
+
+func (m *DownloadManager) Enqueue(job DownloadJob) DownloadJob {
+	job.TrackID = sanitizeID(job.TrackID)
+	job.UpdatedAt = time.Now().UnixMilli()
+
+	// Deduplicate: return immediately if audio is already stored.
+	if existing, _, ok := m.store.GetTrack(job.TrackID); ok {
+		job.Status = "done"
+		job.Percent = 100
+		job.Message = "Already stored on server"
+		job.FileName = existing.FileName
+		job.StreamURL = existing.StreamURL
+		m.setJob(job)
+		return job
+	}
+
+	m.mu.RLock()
+	prev, exists := m.jobs[job.TrackID]
+	m.mu.RUnlock()
+	if exists && (prev.Status == "queued" || prev.Status == "searching" || prev.Status == "downloading" || prev.Status == "processing") {
+		return prev
+	}
+
+	job.Status = "queued"
+	job.Percent = 0
+	job.Message = "Queued for download"
+	m.setJob(job)
+
+	select {
+	case m.queue <- job:
+	default:
+		job.Status = "error"
+		job.Message = "Download queue is full"
+		m.setJob(job)
+	}
+	return job
+}
+
+func (m *DownloadManager) ListJobs() []DownloadJob {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]DownloadJob, 0, len(m.jobs))
+	for _, j := range m.jobs {
+		out = append(out, j)
+	}
+	return out
+}
+
+func (m *DownloadManager) QueuedCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := 0
+	for _, j := range m.jobs {
+		if j.Status == "queued" || j.Status == "searching" || j.Status == "downloading" || j.Status == "processing" {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *DownloadManager) setJob(job DownloadJob) {
+	job.UpdatedAt = time.Now().UnixMilli()
+	m.mu.Lock()
+	m.jobs[job.TrackID] = job
+	m.mu.Unlock()
+}
+
+func (m *DownloadManager) worker() {
+	for job := range m.queue {
+		m.runJob(job)
+	}
+}
+
+func parseYtPercent(line string) (float64, bool) {
+	idx := strings.Index(line, "[download]")
+	if idx == -1 {
+		return 0, false
+	}
+	rest := line[idx+len("[download]"):]
+	pctIdx := strings.IndexByte(rest, '%')
+	if pctIdx == -1 {
+		return 0, false
+	}
+	raw := strings.TrimSpace(rest[:pctIdx])
+	val, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, false
+	}
+	if val < 0 {
+		val = 0
+	}
+	if val > 100 {
+		val = 100
+	}
+	return val, true
+}
+
+func (m *DownloadManager) runJob(job DownloadJob) {
+	tools := DetectTools()
+	if !tools.YtDlpAvailable {
+		job.Status = "error"
+		job.Message = "yt-dlp not found on server"
+		m.setJob(job)
+		return
+	}
+	if !tools.FFmpegAvailable {
+		job.Status = "error"
+		job.Message = "ffmpeg not found on server"
+		m.setJob(job)
+		return
+	}
+
+	baseLabel := strings.TrimSpace(job.Artist + " - " + job.Title)
+	if strings.Trim(baseLabel, "- ") == "" {
+		baseLabel = job.Query
+	}
+	stem := fmt.Sprintf("%s [%s]", sanitizeFilename(baseLabel), job.TrackID)
+	finalName := stem + ".mp3"
+	finalPath := filepath.Join(m.store.TracksDir(), finalName)
+	outTemplate := filepath.Join(m.store.TracksDir(), stem+".%(ext)s")
+
+	searchTarget := strings.TrimSpace(job.Query)
+	if searchTarget == "" {
+		searchTarget = fmt.Sprintf("ytsearch1:%s - %s", strings.TrimSpace(job.Artist), strings.TrimSpace(job.Title))
+	} else if !strings.HasPrefix(searchTarget, "http://") && !strings.HasPrefix(searchTarget, "https://") && !strings.HasPrefix(searchTarget, "ytsearch") {
+		searchTarget = "ytsearch1:" + searchTarget
+	}
+
+	job.Status = "searching"
+	job.Percent = 0
+	job.Message = "Searching audio source..."
+	m.setJob(job)
+
+	args := append([]string{}, tools.YtDlpPrefixArgs...)
+	args = append(args,
+		searchTarget,
+		"--no-playlist",
+		"--extract-audio",
+		"--audio-format", "mp3",
+		"--audio-quality", "0",
+		"--embed-metadata",
+		"--embed-thumbnail",
+		"--convert-thumbnails", "jpg",
+		"--newline",
+		"--progress",
+		"--no-warnings",
+		"-o", outTemplate,
+	)
+
+	cmd := exec.Command(tools.YtDlpProgram, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		job.Status = "error"
+		job.Message = fmt.Sprintf("stdout pipe error: %v", err)
+		m.setJob(job)
+		return
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		job.Status = "error"
+		job.Message = fmt.Sprintf("stderr pipe error: %v", err)
+		m.setJob(job)
+		return
+	}
+
+	if err := cmd.Start(); err != nil {
+		job.Status = "error"
+		job.Message = fmt.Sprintf("failed to start yt-dlp: %v", err)
+		m.setJob(job)
+		return
+	}
+
+	var lastErr string
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			line := sc.Text()
+			if pct, ok := parseYtPercent(line); ok {
+				job.Status = "downloading"
+				job.Percent = pct
+				job.Message = fmt.Sprintf("Downloading %.0f%%", pct)
+				m.setJob(job)
+			} else if strings.Contains(line, "[ExtractAudio]") || strings.Contains(line, "[Metadata]") || strings.Contains(line, "[EmbedThumbnail]") {
+				job.Status = "processing"
+				job.Percent = 99
+				job.Message = "Converting to MP3 (320 kbps)..."
+				m.setJob(job)
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			t := strings.TrimSpace(sc.Text())
+			if t != "" {
+				lastErr = t
+			}
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	wg.Wait()
+
+	if waitErr != nil {
+		job.Status = "error"
+		if lastErr != "" {
+			job.Message = lastErr
+		} else {
+			job.Message = waitErr.Error()
+		}
+		m.setJob(job)
+		return
+	}
+
+	info, err := os.Stat(finalPath)
+	if err != nil {
+		job.Status = "error"
+		job.Message = "Output MP3 file not found after download"
+		m.setJob(job)
+		return
+	}
+
+	title := strings.TrimSpace(job.Title)
+	if title == "" {
+		title = strings.TrimSpace(job.Query)
+	}
+	artist := strings.TrimSpace(job.Artist)
+	if artist == "" {
+		artist = "Unknown Artist"
+	}
+
+	stored := StoredTrack{
+		ID:         job.TrackID,
+		Title:      title,
+		Artist:     artist,
+		Album:      strings.TrimSpace(job.Album),
+		CoverURL:   strings.TrimSpace(job.CoverURL),
+		FileName:   finalName,
+		Ext:        ".mp3",
+		SizeBytes:  info.Size(),
+		UploadedAt: time.Now().UnixMilli(),
+		StreamURL:  "/api/stream/" + job.TrackID,
+	}
+	if err := m.store.PutTrack(stored); err != nil {
+		job.Status = "error"
+		job.Message = fmt.Sprintf("Failed to index track: %v", err)
+		m.setJob(job)
+		return
+	}
+
+	job.Status = "done"
+	job.Percent = 100
+	job.Message = "Saved MP3 (320 kbps)"
+	job.FileName = finalName
+	job.StreamURL = stored.StreamURL
+	m.setJob(job)
+}

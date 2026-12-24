@@ -1,0 +1,392 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const serverVersion = "0.3.0"
+
+type Server struct {
+	store      *Store
+	downloader *DownloadManager
+	auth       *AuthManager
+	updater    *UpdateManager
+	maxCacheGB int64
+	maxAgeDays int
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, Range")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) checkAuth(r *http.Request) bool {
+	return s.auth.ValidateRequest(r)
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkAuth(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized: please sign in")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	token, username, err := s.auth.Login(req.Username, req.Password)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(sessionTTL.Seconds()),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"token":    token,
+		"username": username,
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	s.auth.Logout(extractToken(r))
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	username, apiKey := s.auth.Me()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"username": username,
+		"apiKey":   apiKey,
+	})
+}
+
+func (s *Server) handleUpdateCredentials(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewUsername     string `json:"newUsername"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	username, err := s.auth.UpdateCredentials(req.CurrentPassword, req.NewUsername, req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"username": username,
+	})
+}
+
+func (s *Server) handleRotateAPIKey(w http.ResponseWriter, r *http.Request) {
+	key, err := s.auth.RotateAPIKey()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"apiKey": key,
+	})
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	tools := DetectTools()
+	tracks, playlists, bytes := s.store.Stats()
+	writeJSON(w, http.StatusOK, HealthResponse{
+		Status:          "ok",
+		Version:         serverVersion,
+		AuthEnabled:     true,
+		TrackCount:      tracks,
+		PlaylistCount:   playlists,
+		StorageBytes:    bytes,
+		YtDlpAvailable:  tools.YtDlpAvailable,
+		YtDlpCommand:    tools.YtDlpLabel,
+		YtDlpVersion:    tools.YtDlpVersion,
+		FFmpegAvailable: tools.FFmpegAvailable,
+		FFmpegVersion:   tools.FFmpegVersion,
+		QueuedJobs:      s.downloader.QueuedCount(),
+		MaxCacheGB:      s.maxCacheGB,
+		MaxAgeDays:      s.maxAgeDays,
+	})
+}
+
+func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.GetLibrary())
+}
+
+func (s *Server) handleSaveLibrary(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20) // 16 MB max JSON
+	var lib LibraryState
+	if err := json.NewDecoder(r.Body).Decode(&lib); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	if err := s.store.SaveLibrary(lib); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save library: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlists": len(lib.Playlists), "savedTracks": len(lib.SavedTracks)})
+}
+
+func (s *Server) handleListTracks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": s.store.ListTracks()})
+}
+
+func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
+	// Allow up to 150 MB uploads per track (FLAC/WAV support).
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart form: "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing 'file' field")
+		return
+	}
+	defer file.Close()
+
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	switch ext {
+	case ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus":
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported audio format: "+ext)
+		return
+	}
+
+	rawTitle := strings.TrimSpace(r.FormValue("title"))
+	if rawTitle == "" {
+		rawTitle = strings.TrimSuffix(filepath.Base(header.Filename), filepath.Ext(header.Filename))
+	}
+	rawArtist := strings.TrimSpace(r.FormValue("artist"))
+	if rawArtist == "" {
+		rawArtist = "Unknown Artist"
+	}
+	rawAlbum := strings.TrimSpace(r.FormValue("album"))
+	rawCover := strings.TrimSpace(r.FormValue("coverUrl"))
+	rawID := strings.TrimSpace(r.FormValue("trackId"))
+	if rawID == "" {
+		rawID = fmt.Sprintf("up_%d", time.Now().UnixMilli())
+	}
+	safeID := sanitizeID(rawID)
+
+	var durationMs uint64
+	if d := strings.TrimSpace(r.FormValue("durationMs")); d != "" {
+		if parsed, err := strconv.ParseUint(d, 10, 64); err == nil {
+			durationMs = parsed
+		}
+	}
+
+	fileName := fmt.Sprintf("%s [%s]%s", sanitizeFilename(rawArtist+" - "+rawTitle), safeID, ext)
+	destPath := filepath.Join(s.store.TracksDir(), fileName)
+
+	dst, err := os.Create(destPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create file: "+err.Error())
+		return
+	}
+	written, err := io.Copy(dst, file)
+	closeErr := dst.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(destPath)
+		writeError(w, http.StatusInternalServerError, "failed to write audio file")
+		return
+	}
+
+	track := StoredTrack{
+		ID:         safeID,
+		Title:      rawTitle,
+		Artist:     rawArtist,
+		Album:      rawAlbum,
+		DurationMs: durationMs,
+		CoverURL:   rawCover,
+		FileName:   fileName,
+		Ext:        ext,
+		SizeBytes:  written,
+		UploadedAt: time.Now().UnixMilli(),
+		StreamURL:  "/api/stream/" + safeID,
+	}
+	if err := s.store.PutTrack(track); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save track index: "+err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, track)
+}
+
+func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	track, fullPath, ok := s.store.GetTrack(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "track not found")
+		return
+	}
+
+	f, err := os.Open(fullPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "audio file missing on disk")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to stat audio file")
+		return
+	}
+
+	// Ensure clean Content-Type so iPhone Safari streams & seeks properly.
+	contentType := mime.TypeByExtension(track.Ext)
+	if contentType == "" {
+		switch track.Ext {
+		case ".mp3":
+			contentType = "audio/mpeg"
+		case ".m4a", ".aac":
+			contentType = "audio/mp4"
+		case ".flac":
+			contentType = "audio/flac"
+		case ".ogg", ".opus":
+			contentType = "audio/ogg"
+		case ".wav":
+			contentType = "audio/wav"
+		default:
+			contentType = "application/octet-stream"
+		}
+	}
+	s.store.TouchTrack(id)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	// http.ServeContent natively handles HTTP Range (206 Partial Content) & Accept-Ranges.
+	http.ServeContent(w, r, track.FileName, info.ModTime(), f)
+}
+
+func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	deleted, err := s.store.DeleteTrack(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, "track not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": sanitizeID(id)})
+}
+
+func (s *Server) handleEnqueueDownload(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req struct {
+		TrackID  string `json:"trackId"`
+		Title    string `json:"title"`
+		Artist   string `json:"artist"`
+		Album    string `json:"album"`
+		CoverURL string `json:"coverUrl"`
+		Query    string `json:"query"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Query) == "" && strings.TrimSpace(req.Title) == "" {
+		writeError(w, http.StatusBadRequest, "provide 'query' or 'title'")
+		return
+	}
+	if strings.TrimSpace(req.TrackID) == "" {
+		req.TrackID = fmt.Sprintf("dl_%d", time.Now().UnixMilli())
+	}
+
+	job := s.downloader.Enqueue(DownloadJob{
+		TrackID:  req.TrackID,
+		Title:    req.Title,
+		Artist:   req.Artist,
+		Album:    req.Album,
+		CoverURL: req.CoverURL,
+		Query:    req.Query,
+	})
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) handleListDownloads(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": s.downloader.ListJobs()})
+}
+
+func (s *Server) handleCacheCleanup(w http.ResponseWriter, r *http.Request) {
+	res := s.store.CleanupCache(s.maxCacheGB, s.maxAgeDays)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("force") == "1"
+	writeJSON(w, http.StatusOK, s.updater.Check(force))
+}
+
+func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
+	ver, err := s.updater.Apply()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"updatedTo":  ver,
+		"restarting": true,
+	})
+}

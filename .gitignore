@@ -1,0 +1,38 @@
+# Secrets, SSH keys, and environment files
+.env
+.env.*
+!.env.example
+*.key
+*.key.pub
+*.pem
+*.ppk
+id_rsa*
+id_ed25519*
+auth.json
+
+# Runtime data and downloaded media
+data/
+tracks/
+*.mp3
+*.m4a
+*.flac
+*.wav
+*.ogg
+*.opus
+
+# Compiled binaries and build artifacts
+dist/
+*.exe
+mazzi-server
+mazzi-server-arm64
+mazzi-server-linux*
+mazzi-server-windows*
+*.tmp
+*.bak
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

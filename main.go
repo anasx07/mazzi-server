@@ -1,0 +1,123 @@
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+)
+
+//go:embed web/*
+var embeddedWeb embed.FS
+
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func main() {
+	port := getEnv("PORT", "8787")
+	dataDir := getEnv("MAZZI_DATA_DIR", "./data")
+	apiKey := os.Getenv("MAZZI_API_KEY")
+	adminUser := os.Getenv("MAZZI_ADMIN_USER")
+	adminPass := os.Getenv("MAZZI_ADMIN_PASS")
+	githubRepo := os.Getenv("MAZZI_GITHUB_REPO")
+	workers := 1
+	if raw := os.Getenv("MAZZI_DOWNLOAD_WORKERS"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 4 {
+			workers = n
+		}
+	}
+	var maxCacheGB int64 = 35
+	if raw := os.Getenv("MAZZI_MAX_CACHE_GB"); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+			maxCacheGB = n
+		}
+	}
+	maxAgeDays := 0
+	if raw := os.Getenv("MAZZI_MAX_AGE_DAYS"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			maxAgeDays = n
+		}
+	}
+
+	auth, err := NewAuthManager(dataDir, adminUser, adminPass, apiKey)
+	if err != nil {
+		log.Fatalf("failed to initialize auth: %v", err)
+	}
+	store, err := NewStore(dataDir)
+	if err != nil {
+		log.Fatalf("failed to initialize store: %v", err)
+	}
+	downloader := NewDownloadManager(store, workers)
+	updater := NewUpdateManager(githubRepo)
+	srv := &Server{
+		store:      store,
+		downloader: downloader,
+		auth:       auth,
+		updater:    updater,
+		maxCacheGB: maxCacheGB,
+		maxAgeDays: maxAgeDays,
+	}
+
+	// Background LRU / TTL cache janitor (protects Liked Songs & Playlists).
+	if maxCacheGB > 0 || maxAgeDays > 0 {
+		go func() {
+			time.Sleep(30 * time.Second)
+			for {
+				res := store.CleanupCache(maxCacheGB, maxAgeDays)
+				if res.RemovedCount > 0 {
+					log.Printf("cache cleanup: removed %d unpinned tracks, freed %d bytes (%d remaining)", res.RemovedCount, res.FreedBytes, res.RemainingBytes)
+				}
+				time.Sleep(6 * time.Hour)
+			}
+		}()
+	}
+
+	mux := http.NewServeMux()
+
+	// Public health & auth endpoints.
+	mux.HandleFunc("GET /api/health", srv.handleHealth)
+	mux.HandleFunc("POST /api/auth/login", srv.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", srv.handleLogout)
+
+	// Protected auth management endpoints.
+	mux.HandleFunc("GET /api/auth/me", srv.requireAuth(srv.handleMe))
+	mux.HandleFunc("PUT /api/auth/credentials", srv.requireAuth(srv.handleUpdateCredentials))
+	mux.HandleFunc("POST /api/auth/rotate-api-key", srv.requireAuth(srv.handleRotateAPIKey))
+
+	// Protected API endpoints.
+	mux.HandleFunc("GET /api/library", srv.requireAuth(srv.handleGetLibrary))
+	mux.HandleFunc("PUT /api/library", srv.requireAuth(srv.handleSaveLibrary))
+	mux.HandleFunc("GET /api/tracks", srv.requireAuth(srv.handleListTracks))
+	mux.HandleFunc("POST /api/tracks/upload", srv.requireAuth(srv.handleUploadTrack))
+	mux.HandleFunc("GET /api/stream/{id}", srv.requireAuth(srv.handleStreamTrack))
+	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAuth(srv.handleDeleteTrack))
+	mux.HandleFunc("POST /api/download", srv.requireAuth(srv.handleEnqueueDownload))
+	mux.HandleFunc("GET /api/downloads", srv.requireAuth(srv.handleListDownloads))
+	mux.HandleFunc("POST /api/cache/cleanup", srv.requireAuth(srv.handleCacheCleanup))
+	mux.HandleFunc("GET /api/update/check", srv.requireAuth(srv.handleCheckUpdate))
+	mux.HandleFunc("POST /api/update/apply", srv.requireAuth(srv.handleApplyUpdate))
+
+	// Embedded Web UI served from the same binary & port.
+	webFS, err := fs.Sub(embeddedWeb, "web")
+	if err != nil {
+		log.Fatalf("failed to mount embedded web UI: %v", err)
+	}
+	mux.Handle("/", http.FileServer(http.FS(webFS)))
+
+	addr := ":" + port
+	tools := DetectTools()
+	log.Printf("Mazzi Server v%s listening on http://localhost%s", serverVersion, addr)
+	log.Printf("Data directory: %s | Auth enabled: true | Workers: %d | MaxCacheGB: %d | MaxAgeDays: %d", dataDir, workers, maxCacheGB, maxAgeDays)
+	log.Printf("yt-dlp: %v (%s) | ffmpeg: %v (%s)", tools.YtDlpAvailable, tools.YtDlpVersion, tools.FFmpegAvailable, tools.FFmpegVersion)
+
+	if err := http.ListenAndServe(addr, srv.withCORS(mux)); err != nil {
+		log.Fatalf("server stopped: %v", err)
+	}
+}

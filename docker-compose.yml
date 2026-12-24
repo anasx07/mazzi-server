@@ -1,0 +1,14 @@
+services:
+  mazzi-server:
+    build: .
+    container_name: mazzi-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - PORT=8787
+      - MAZZI_DATA_DIR=/data
+      - MAZZI_API_KEY=${MAZZI_API_KEY:-}
+      - MAZZI_DOWNLOAD_WORKERS=1
+    volumes:
+      - ./data:/data
