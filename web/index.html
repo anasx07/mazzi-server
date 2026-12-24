@@ -3,205 +3,347 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mazzi Server</title>
+    <title>Mazzi Server Panel</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <!-- Login Screen (3x-ui style) -->
+    <!-- Login Screen -->
     <div id="loginView" class="login-screen" hidden>
       <form id="loginForm" class="login-card">
         <div class="brand">
-          <span class="dot"></span>
+          <div class="brand-logo">M</div>
           <div>
-            <h1>Mazzi Server</h1>
-            <p class="subtitle">Sign in to manage your music server</p>
+            <h1>Mazzi Panel</h1>
+            <p class="subtitle">Private music server control panel</p>
           </div>
         </div>
         <div class="field">
           <label for="loginUsername">Username</label>
-          <input
-            id="loginUsername"
-            type="text"
-            autocomplete="username"
-            placeholder="admin"
-            required
-          />
+          <input id="loginUsername" type="text" autocomplete="username" placeholder="admin" required />
         </div>
         <div class="field">
           <label for="loginPassword">Password</label>
-          <input
-            id="loginPassword"
-            type="password"
-            autocomplete="current-password"
-            placeholder="Enter password"
-            required
-          />
+          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required />
         </div>
         <div id="loginError" class="error-box" hidden></div>
-        <button id="loginBtn" type="submit" class="btn btn-primary btn-block">
-          Sign In
-        </button>
+        <button id="loginBtn" type="submit" class="btn btn-accent btn-block">Sign In</button>
       </form>
     </div>
 
-    <!-- Main Dashboard -->
-    <div id="appView" class="app" hidden>
-      <header class="topbar">
-        <div class="brand">
-          <span class="dot"></span>
+    <!-- Main Shell (3x-ui style) -->
+    <div id="appShell" class="shell" hidden>
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-head">
+          <div class="brand-mini">
+            <div class="brand-logo">M</div>
+            <span class="nav-label">MAZZI</span>
+          </div>
+          <button id="sidebarToggle" class="icon-btn" title="Toggle sidebar" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+        </div>
+
+        <nav class="sidebar-nav">
+          <button class="nav-item active" data-view="overview" title="Overview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span class="nav-label">Overview</span>
+          </button>
+          <button class="nav-item" data-view="library" title="Library">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <span class="nav-label">Library</span>
+          </button>
+          <button class="nav-item" data-view="downloads" title="Downloads &amp; Upload">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+            <span class="nav-label">Downloads</span>
+          </button>
+          <button class="nav-item" data-view="settings" title="Panel Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+            <span class="nav-label">Panel Settings</span>
+          </button>
+          <button class="nav-item" data-view="docs" title="API Docs">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+            <span class="nav-label">API Docs</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-foot">
+          <button id="logoutBtn" class="nav-item danger-item" title="Log Out">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+            <span class="nav-label">Log Out</span>
+          </button>
+          <a class="nav-item" href="https://github.com/anasx07/mazzi-server" target="_blank" rel="noreferrer" title="GitHub Releases">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.16c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 015.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13v3.16c0 .3.21.67.79.55A11.51 11.51 0 0023.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+            <span id="sidebarVersion" class="nav-label">v0.4.0</span>
+          </a>
+        </div>
+      </aside>
+
+      <div class="workspace">
+        <!-- Top Bar -->
+        <header class="topbar">
+          <div class="topbar-left">
+            <span class="status-pill">
+              <span class="dot-live"></span>
+              Mazzi · Running <span id="topVersion" class="mono">v0.4.0</span>
+            </span>
+            <span id="userPill" class="muted-pill">admin</span>
+          </div>
+          <div class="topbar-actions">
+            <button id="topCleanupBtn" class="btn btn-ghost">Cleanup Cache</button>
+            <button id="topBackupBtn" class="btn btn-ghost">Backup</button>
+            <button id="topUpdateBtn" class="btn btn-ghost">Check Update</button>
+            <button id="topRefreshBtn" class="btn btn-ghost">Refresh</button>
+          </div>
+        </header>
+
+        <!-- Update Banner -->
+        <div id="updateBanner" class="update-banner" hidden>
           <div>
-            <h1>Mazzi Server</h1>
-            <p class="subtitle">
-              Private audio storage &amp; Range streaming · <span id="versionBadge">v0.2.0</span>
-            </p>
+            <strong id="updateText">New version available!</strong>
+            <a id="updateNotesLink" href="#" target="_blank" rel="noreferrer">Release notes</a>
           </div>
+          <button id="applyUpdateBtn" class="btn btn-primary">Update Now</button>
         </div>
-        <div class="topbar-actions">
-          <span id="userBadge" class="user-pill">admin</span>
-          <button id="accountBtn" class="btn btn-secondary">Account</button>
-          <button id="refreshBtn" class="btn btn-secondary">Refresh</button>
-          <button id="logoutBtn" class="btn btn-danger">Logout</button>
-        </div>
-      </header>
 
-      <div id="updateBanner" class="update-banner" hidden>
-        <div>
-          <strong id="updateText">New version available!</strong>
-          <a id="updateNotesLink" href="#" target="_blank" rel="noreferrer">Release notes</a>
-        </div>
-        <button id="applyUpdateBtn" class="btn btn-primary">Update Now</button>
+        <main class="content">
+          <!-- VIEW: OVERVIEW -->
+          <section id="view-overview" class="view">
+            <div class="metric-grid">
+              <div class="metric-card">
+                <div class="metric-label">CPU</div>
+                <div class="metric-value" id="mCpu">0.0%</div>
+                <div class="metric-sub" id="mCpuSub">— cores</div>
+                <svg class="sparkline" id="sparkCpu" viewBox="0 0 240 48" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label">RAM</div>
+                <div class="metric-value" id="mRam">0.0%</div>
+                <div class="metric-sub" id="mRamSub">— / —</div>
+                <svg class="sparkline" id="sparkRam" viewBox="0 0 240 48" preserveAspectRatio="none"></svg>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label">STORAGE</div>
+                <div class="metric-value" id="mDisk">0.0%</div>
+                <div class="metric-sub" id="mDiskSub">— / —</div>
+                <div class="progress-track"><div id="mDiskBar" class="progress-fill"></div></div>
+              </div>
+              <div class="metric-card">
+                <div class="metric-label">LIBRARY</div>
+                <div class="metric-value" id="mTracks">0</div>
+                <div class="metric-sub" id="mTracksSub">0 B used · 0 playlists</div>
+                <div class="progress-track"><div id="mCacheBar" class="progress-fill green"></div></div>
+              </div>
+            </div>
+
+            <div class="overview-mid">
+              <div class="panel-card wide">
+                <div class="card-head">
+                  <div>
+                    <div class="metric-label">STREAMING THROUGHPUT</div>
+                    <div class="card-sub">Live HTTP Range audio traffic</div>
+                  </div>
+                  <div class="speed-stat">
+                    <span class="badge-blue">↑ <span id="mSpeed">0 B/s</span></span>
+                    <span class="badge-green"><span id="mActiveStreams">0</span> active</span>
+                  </div>
+                </div>
+                <svg class="sparkline large" id="sparkSpeed" viewBox="0 0 480 96" preserveAspectRatio="none"></svg>
+                <div class="traffic-foot">
+                  <div><span class="metric-label">TOTAL STREAMED</span><strong id="mStreamedTotal">0 B</strong></div>
+                  <div><span class="metric-label">CACHE LIMIT</span><strong id="mCachePolicy">35 GB</strong></div>
+                  <div><span class="metric-label">QUEUE</span><strong id="mQueue">0 jobs</strong></div>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="metric-label">SERVICES &amp; RUNTIME</div>
+                <div class="info-list">
+                  <div class="info-row"><span>yt-dlp</span><strong id="infoYtDlp">—</strong></div>
+                  <div class="info-row"><span>FFmpeg</span><strong id="infoFfmpeg">—</strong></div>
+                  <div class="info-row"><span>Platform</span><strong id="infoArch">—</strong></div>
+                  <div class="info-row"><span>Process RAM</span><strong id="infoProcRam">—</strong></div>
+                  <div class="info-row"><span>Goroutines</span><strong id="infoGoroutines">—</strong></div>
+                  <div class="info-row"><span>Mazzi Uptime</span><strong id="infoServerUp">—</strong></div>
+                  <div class="info-row"><span>OS Uptime</span><strong id="infoOsUp">—</strong></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: LIBRARY -->
+          <section id="view-library" class="view" hidden>
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>Stored Library</h2>
+                  <div class="card-sub" id="libSummary">0 tracks stored</div>
+                </div>
+                <div class="table-controls">
+                  <input id="searchInput" type="search" placeholder="Search title, artist, album..." />
+                  <select id="sortSelect">
+                    <option value="recent">Newest uploaded</option>
+                    <option value="played">Last played</option>
+                    <option value="size">Largest file</option>
+                    <option value="title">Title A–Z</option>
+                  </select>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Track</th>
+                      <th>Album</th>
+                      <th>Status</th>
+                      <th>Last Played</th>
+                      <th>Size</th>
+                      <th class="right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tracksTbody">
+                    <tr><td colspan="6" class="empty">No tracks stored yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: DOWNLOADS -->
+          <section id="view-downloads" class="view" hidden>
+            <div class="two-col">
+              <div class="panel-card">
+                <h2>Upload Audio</h2>
+                <p class="muted">Upload MP3, M4A, FLAC, WAV, OGG, or Opus directly to the server.</p>
+                <form id="uploadForm" class="form">
+                  <input id="uploadFile" type="file" accept="audio/*" required />
+                  <div class="row-2">
+                    <input id="uploadTitle" type="text" placeholder="Title (optional)" />
+                    <input id="uploadArtist" type="text" placeholder="Artist (optional)" />
+                  </div>
+                  <button type="submit" class="btn btn-primary" id="uploadBtn">Upload to Server</button>
+                </form>
+              </div>
+
+              <div class="panel-card">
+                <h2>Server Download Queue</h2>
+                <p class="muted">Queue a query or URL for server-side <code>yt-dlp</code> + <code>FFmpeg</code> (MP3 320 kbps).</p>
+                <form id="downloadForm" class="form">
+                  <input id="dlQuery" type="text" placeholder="Artist - Song title or URL" required />
+                  <div class="row-2">
+                    <input id="dlArtist" type="text" placeholder="Artist (optional)" />
+                    <input id="dlTitle" type="text" placeholder="Title (optional)" />
+                  </div>
+                  <button type="submit" class="btn btn-accent" id="dlBtn">Queue Download</button>
+                </form>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <h2>Recent Jobs</h2>
+                <span class="card-sub">Auto-refreshes every 4s</span>
+              </div>
+              <div id="jobsList" class="jobs-list">
+                <div class="empty">No active or recent download jobs.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: SETTINGS -->
+          <section id="view-settings" class="view" hidden>
+            <div class="two-col">
+              <div class="panel-card">
+                <h2>Admin Credentials</h2>
+                <p class="muted">Change your panel username and password (stored salted &amp; hashed in <code>auth.json</code>).</p>
+                <form id="credsForm" class="form">
+                  <div class="field">
+                    <label for="newUsername">Username</label>
+                    <input id="newUsername" type="text" placeholder="admin" />
+                  </div>
+                  <div class="field">
+                    <label for="currentPassword">Current Password (required)</label>
+                    <input id="currentPassword" type="password" required />
+                  </div>
+                  <div class="field">
+                    <label for="newPassword">New Password (leave blank to keep)</label>
+                    <input id="newPassword" type="password" placeholder="Min 6 characters" />
+                  </div>
+                  <button id="saveCredsBtn" type="submit" class="btn btn-accent">Update Login</button>
+                </form>
+              </div>
+
+              <div class="panel-card">
+                <h2>API Key (Desktop &amp; iPhone)</h2>
+                <p class="muted">Use this Bearer token in Mazzi Desktop Settings to auto-upload MP3s and sync playlists.</p>
+                <div class="key-row">
+                  <input id="apiKeyDisplay" type="text" readonly class="mono" />
+                  <button id="copyKeyBtn" type="button" class="btn btn-ghost">Copy</button>
+                </div>
+                <button id="rotateKeyBtn" type="button" class="btn btn-danger">Rotate API Key</button>
+
+                <hr class="divider" />
+
+                <h3>Updates</h3>
+                <p class="muted" id="updateStatusText">Checking version...</p>
+                <button id="checkUpdateBtn" type="button" class="btn btn-ghost">Check for Updates</button>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="panel-card">
+                <h2>Backup &amp; Restore</h2>
+                <p class="muted">Export or restore your synced playlists and liked tracks JSON snapshot.</p>
+                <div class="row-2">
+                  <button id="backupBtn" type="button" class="btn btn-ghost">Download Backup JSON</button>
+                  <label class="btn btn-ghost file-btn">
+                    Restore JSON
+                    <input id="restoreFile" type="file" accept="application/json" hidden />
+                  </label>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <h2>Storage &amp; LRU Cache</h2>
+                <p class="muted" id="cacheSummary">Pinned tracks (Liked &amp; Playlists) are never evicted.</p>
+                <button id="cleanupBtn" type="button" class="btn btn-ghost">Run Cache Cleanup Now</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: API DOCS -->
+          <section id="view-docs" class="view" hidden>
+            <div class="panel-card">
+              <h2>API Reference</h2>
+              <p class="muted">Authenticate with <code>Authorization: Bearer &lt;API_KEY&gt;</code>, <code>X-API-Key</code>, <code>?token=</code>, or session cookie.</p>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>Method</th><th>Endpoint</th><th>Auth</th><th>Description</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/health</td><td>Public</td><td>Server version, tools, storage &amp; cache policy</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/auth/login</td><td>Public</td><td>Sign in with username/password</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Yes</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/library</td><td>Yes</td><td>Fetch synced LibraryState JSON</td></tr>
+                    <tr><td><span class="method put">PUT</span></td><td class="mono">/api/library</td><td>Yes</td><td>Save LibraryState JSON atomically</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Yes</td><td>List stored audio tracks with pinned flag</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Yes</td><td>Multipart upload (MP3/M4A/FLAC/WAV/OGG/Opus)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Yes</td><td>HTTP Range (206) audio stream</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Yes</td><td>Delete stored audio file</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Yes</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup</td><td>Yes</td><td>Download library &amp; index JSON backup</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/update/check</td><td>Yes</td><td>Check GitHub Releases for newer version</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/update/apply</td><td>Yes</td><td>Download, verify SHA-256, swap binary &amp; restart</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </main>
       </div>
-
-      <section class="stats-grid">
-        <div class="stat-card">
-          <span class="stat-label">Stored Tracks</span>
-          <strong id="statTracks">0</strong>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Storage Used</span>
-          <strong id="statStorage">0 B</strong>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">yt-dlp</span>
-          <strong id="statYtDlp">—</strong>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">FFmpeg</span>
-          <strong id="statFfmpeg">—</strong>
-        </div>
-      </section>
-
-      <main class="main-grid">
-        <!-- Upload Track -->
-        <section class="card">
-          <h2>Upload Audio</h2>
-          <p class="muted">
-            Push local MP3/M4A/FLAC/WAV files from Desktop or phone (best for
-            avoiding VPS IP blocks).
-          </p>
-          <form id="uploadForm" class="form">
-            <input id="uploadFile" type="file" accept="audio/*" required />
-            <div class="row">
-              <input id="uploadTitle" type="text" placeholder="Title (optional)" />
-              <input id="uploadArtist" type="text" placeholder="Artist (optional)" />
-            </div>
-            <button type="submit" class="btn btn-primary" id="uploadBtn">
-              Upload to Server
-            </button>
-          </form>
-        </section>
-
-        <!-- Server-side yt-dlp Download -->
-        <section class="card">
-          <h2>Server Download Queue</h2>
-          <p class="muted">
-            Queue a song query or URL for server-side <code>yt-dlp</code> +
-            <code>FFmpeg</code> (MP3 320 kbps).
-          </p>
-          <form id="downloadForm" class="form">
-            <input
-              id="dlQuery"
-              type="text"
-              placeholder="Artist - Song title or YouTube URL"
-              required
-            />
-            <div class="row">
-              <input id="dlArtist" type="text" placeholder="Artist (optional)" />
-              <input id="dlTitle" type="text" placeholder="Title (optional)" />
-            </div>
-            <button type="submit" class="btn btn-primary" id="dlBtn">
-              Queue Download
-            </button>
-          </form>
-          <div id="jobsList" class="jobs-list"></div>
-        </section>
-      </main>
-
-      <!-- Stored Tracks Library -->
-      <section class="card tracks-section">
-        <div class="section-head">
-          <h2>Stored Library</h2>
-          <input
-            id="searchInput"
-            type="search"
-            placeholder="Filter tracks..."
-            aria-label="Filter tracks"
-          />
-        </div>
-        <div id="tracksList" class="tracks-list">
-          <div class="empty">No tracks stored yet. Upload an audio file or queue a download above.</div>
-        </div>
-      </section>
     </div>
 
-    <!-- Account & Security Modal -->
-    <div id="accountModal" class="modal-backdrop" hidden>
-      <div class="modal-card">
-        <div class="section-head">
-          <h2>Account &amp; Security</h2>
-          <button id="closeAccountBtn" class="btn btn-secondary">Close</button>
-        </div>
-
-        <form id="credsForm" class="form">
-          <div class="field">
-            <label for="newUsername">New Username</label>
-            <input id="newUsername" type="text" placeholder="admin" />
-          </div>
-          <div class="field">
-            <label for="currentPassword">Current Password (required)</label>
-            <input id="currentPassword" type="password" required />
-          </div>
-          <div class="field">
-            <label for="newPassword">New Password (leave blank to keep)</label>
-            <input id="newPassword" type="password" placeholder="Min 6 characters" />
-          </div>
-          <button id="saveCredsBtn" type="submit" class="btn btn-primary">
-            Update Login
-          </button>
-        </form>
-
-        <hr class="divider" />
-
-        <div class="field">
-          <label for="apiKeyDisplay">API Key (for Mazzi Desktop &amp; iPhone)</label>
-          <div class="key-row">
-            <input id="apiKeyDisplay" type="text" readonly />
-            <button id="copyKeyBtn" type="button" class="btn btn-secondary">Copy</button>
-            <button id="rotateKeyBtn" type="button" class="btn btn-danger">Rotate</button>
-          </div>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="section-head">
-          <span id="updateStatusText" class="muted">Version v0.3.0</span>
-          <button id="checkUpdateBtn" type="button" class="btn btn-secondary">
-            Check for Updates
-          </button>
-        </div>
-      </div>
-    </div>
-
+    <!-- Persistent Bottom Player -->
     <footer id="playerBar" class="player" hidden>
       <div class="now-playing">
         <div id="nowTitle" class="now-title">Select a track to play</div>

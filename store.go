@@ -323,6 +323,21 @@ func (s *Store) TracksDir() string {
 	return s.tracksDir
 }
 
+func (s *Store) PinnedIDs() map[string]struct{} {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pinned := make(map[string]struct{})
+	for _, t := range s.library.SavedTracks {
+		pinned[sanitizeID(t.ID)] = struct{}{}
+	}
+	for _, pl := range s.library.Playlists {
+		for _, t := range pl.Tracks {
+			pinned[sanitizeID(t.ID)] = struct{}{}
+		}
+	}
+	return pinned
+}
+
 func (s *Store) Stats() (trackCount int, playlistCount int, storageBytes int64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
