@@ -800,6 +800,67 @@ audio {
   z-index: 120;
 }
 
+/* Toggle switch (3x-ui Clients style) */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 21px;
+}
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: #2c344c;
+  border-radius: 999px;
+  transition: background 0.15s ease;
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  left: 3px;
+  bottom: 3px;
+  background: #fff;
+  border-radius: 999px;
+  transition: transform 0.15s ease;
+}
+.switch input:checked + .slider {
+  background: var(--blue);
+}
+.switch input:checked + .slider::before {
+  transform: translateX(17px);
+}
+
+.check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.logs-box {
+  margin: 0;
+  background: #090b12;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+  max-height: 460px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 640px) {
   .sidebar {
     width: 60px;

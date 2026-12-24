@@ -21,6 +21,9 @@ func getEnv(key, fallback string) string {
 }
 
 func main() {
+	logBuf := NewLogBuffer(os.Stderr)
+	log.SetOutput(logBuf)
+
 	port := getEnv("PORT", "8787")
 	dataDir := getEnv("MAZZI_DATA_DIR", "./data")
 	apiKey := os.Getenv("MAZZI_API_KEY")
@@ -63,6 +66,7 @@ func main() {
 		auth:       auth,
 		updater:    updater,
 		metrics:    metrics,
+		logs:       logBuf,
 		maxCacheGB: maxCacheGB,
 		maxAgeDays: maxAgeDays,
 	}
@@ -108,6 +112,12 @@ func main() {
 	mux.HandleFunc("GET /api/metrics", srv.requireAuth(srv.handleMetrics))
 	mux.HandleFunc("GET /api/backup", srv.requireAuth(srv.handleBackup))
 	mux.HandleFunc("POST /api/backup/restore", srv.requireAuth(srv.handleRestoreBackup))
+	mux.HandleFunc("GET /api/clients", srv.requireAuth(srv.handleListClients))
+	mux.HandleFunc("POST /api/clients", srv.requireAuth(srv.handleCreateClient))
+	mux.HandleFunc("PATCH /api/clients/{id}", srv.requireAuth(srv.handleUpdateClient))
+	mux.HandleFunc("DELETE /api/clients/{id}", srv.requireAuth(srv.handleDeleteClient))
+	mux.HandleFunc("GET /api/logs", srv.requireAuth(srv.handleGetLogs))
+	mux.HandleFunc("DELETE /api/logs", srv.requireAuth(srv.handleClearLogs))
 
 	// Embedded Web UI served from the same binary & port.
 	webFS, err := fs.Sub(embeddedWeb, "web")
