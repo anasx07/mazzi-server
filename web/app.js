@@ -51,12 +51,23 @@
   const tracksTbody = document.getElementById("tracksTbody");
   const libSummary = document.getElementById("libSummary");
 
+  const addClientForm = document.getElementById("addClientForm");
+  const newClientName = document.getElementById("newClientName");
+  const clientsTbody = document.getElementById("clientsTbody");
+  const logsOutput = document.getElementById("logsOutput");
+  const logFilterInput = document.getElementById("logFilterInput");
+  const logAutoRefresh = document.getElementById("logAutoRefresh");
+  const refreshLogsBtn = document.getElementById("refreshLogsBtn");
+  const clearLogsBtn = document.getElementById("clearLogsBtn");
+
   const audioEl = document.getElementById("audioEl");
   const nowTitle = document.getElementById("nowTitle");
   const nowArtist = document.getElementById("nowArtist");
   const toastEl = document.getElementById("toast");
 
   let allTracks = [];
+  let allClients = [];
+  let allLogs = [];
   let activeTrackId = null;
   let authenticated = false;
   let toastTimer = null;
@@ -446,9 +457,137 @@
     }
   }
 
+  async function loadClients() {
+    try {
+      const data = await apiFetch("/api/clients");
+      allClients = data.clients || [];
+      renderClients();
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderClients() {
+    const enabledCount = allClients.filter((c) => c.enabled).length;
+    const totalBytes = allClients.reduce((s, c) => s + (c.bytesUsed || 0), 0);
+    document.getElementById("clTotal").textContent = String(allClients.length);
+    document.getElementById("clEnabled").textContent = String(enabledCount);
+    document.getElementById("clDisabled").textContent = String(allClients.length - enabledCount);
+    document.getElementById("clTraffic").textContent = formatBytes(totalBytes);
+
+    if (!allClients.length) {
+      clientsTbody.innerHTML = `<tr><td colspan="6" class="empty">No device clients yet. Add one above to issue a scoped token.</td></tr>`;
+      return;
+    }
+    clientsTbody.innerHTML = "";
+    for (const c of allClients) {
+      const tr = document.createElement("tr");
+
+      const tdEn = document.createElement("td");
+      const label = document.createElement("label");
+      label.className = "switch";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = Boolean(c.enabled);
+      chk.onchange = async () => {
+        try {
+          await apiFetch(`/api/clients/${encodeURIComponent(c.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: chk.checked }),
+          });
+          showToast(`${c.name} ${chk.checked ? "enabled" : "disabled"}`);
+          await loadClients();
+        } catch (e) {
+          chk.checked = !chk.checked;
+          showToast(e.message);
+        }
+      };
+      const slider = document.createElement("span");
+      slider.className = "slider";
+      label.append(chk, slider);
+      tdEn.append(label);
+
+      const tdName = document.createElement("td");
+      tdName.innerHTML = `<div class="track-title-cell"></div><div class="track-artist-cell mono"></div>`;
+      tdName.querySelector(".track-title-cell").textContent = c.name;
+      tdName.querySelector(".track-artist-cell").textContent = c.id;
+
+      const tdTok = document.createElement("td");
+      tdTok.className = "mono";
+      tdTok.textContent = c.token ? `${c.token.slice(0, 10)}…${c.token.slice(-4)}` : "—";
+
+      const tdUsed = document.createElement("td");
+      tdUsed.textContent = formatRelative(c.lastUsedAt);
+
+      const tdTraffic = document.createElement("td");
+      tdTraffic.className = "mono";
+      tdTraffic.textContent = formatBytes(c.bytesUsed || 0);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "right";
+      const wrap = document.createElement("div");
+      wrap.className = "actions-cell";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "btn btn-ghost";
+      copyBtn.textContent = "Copy Token";
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(c.token);
+          showToast(`Copied token for ${c.name}`);
+        } catch {
+          showToast(c.token);
+        }
+      };
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn btn-danger";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = async () => {
+        if (!confirm(`Delete client "${c.name}"?`)) return;
+        try {
+          await apiFetch(`/api/clients/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          showToast(`Deleted "${c.name}"`);
+          await loadClients();
+        } catch (e) {
+          showToast(e.message);
+        }
+      };
+
+      wrap.append(copyBtn, delBtn);
+      tdAct.append(wrap);
+      tr.append(tdEn, tdName, tdTok, tdUsed, tdTraffic, tdAct);
+      clientsTbody.appendChild(tr);
+    }
+  }
+
+  async function loadLogs() {
+    try {
+      const data = await apiFetch("/api/logs");
+      allLogs = data.lines || [];
+      renderLogs();
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderLogs() {
+    const q = logFilterInput.value.trim().toLowerCase();
+    const lines = q
+      ? allLogs.filter((l) => (l.message || "").toLowerCase().includes(q))
+      : allLogs;
+    if (!lines.length) {
+      logsOutput.textContent = q ? "No matching log lines." : "No log entries yet.";
+      return;
+    }
+    logsOutput.textContent = lines.map((l) => `[${l.time}] ${l.message}`).join("\n");
+    logsOutput.scrollTop = logsOutput.scrollHeight;
+  }
+
   async function refreshAll() {
     if (!authenticated) return;
-    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs()]);
+    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs(), loadClients(), loadLogs()]);
   }
 
   // Events
@@ -497,6 +636,36 @@
   checkUpdateBtn.onclick = () => void checkUpdates(true);
   searchInput.oninput = renderTracks;
   sortSelect.onchange = renderTracks;
+  logFilterInput.oninput = renderLogs;
+  refreshLogsBtn.onclick = () => void loadLogs();
+  clearLogsBtn.onclick = async () => {
+    try {
+      await apiFetch("/api/logs", { method: "DELETE" });
+      allLogs = [];
+      renderLogs();
+      showToast("Logs cleared");
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  addClientForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = newClientName.value.trim();
+    if (!name) return;
+    try {
+      const c = await apiFetch("/api/clients", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      newClientName.value = "";
+      showToast(`Created client "${c.name}"`);
+      await loadClients();
+    } catch (err) {
+      showToast(`Create failed: ${err.message}`);
+    }
+  };
 
   applyUpdateBtn.onclick = async () => {
     if (!confirm("Install latest release and restart Mazzi Server?")) return;
@@ -636,6 +805,9 @@
     if (authenticated) {
       void loadHealth();
       void loadJobs();
+      if (logAutoRefresh.checked && !document.getElementById("view-logs").hidden) {
+        void loadLogs();
+      }
     }
   }, 4000);
 

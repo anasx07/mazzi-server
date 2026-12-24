@@ -23,12 +23,23 @@ const (
 	hashRounds        = 12000
 )
 
+type ClientToken struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Token      string `json:"token"`
+	Enabled    bool   `json:"enabled"`
+	BytesUsed  uint64 `json:"bytesUsed"`
+	LastUsedAt int64  `json:"lastUsedAt,omitempty"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
 type AuthData struct {
-	Username     string `json:"username"`
-	PasswordSalt string `json:"passwordSalt"`
-	PasswordHash string `json:"passwordHash"`
-	APIKey       string `json:"apiKey"`
-	UpdatedAt    int64  `json:"updatedAt"`
+	Username     string        `json:"username"`
+	PasswordSalt string        `json:"passwordSalt"`
+	PasswordHash string        `json:"passwordHash"`
+	APIKey       string        `json:"apiKey"`
+	Clients      []ClientToken `json:"clients,omitempty"`
+	UpdatedAt    int64         `json:"updatedAt"`
 }
 
 type sessionEntry struct {
@@ -235,26 +246,159 @@ func extractToken(r *http.Request) string {
 }
 
 func (m *AuthManager) ValidateRequest(r *http.Request) bool {
+	ok, _ := m.ValidateRequestClient(r)
+	return ok
+}
+
+// ValidateRequestClient returns (authorized, clientID). clientID is non-empty when
+// the request authenticated using a per-device client token rather than the master key/cookie.
+func (m *AuthManager) ValidateRequestClient(r *http.Request) (bool, string) {
 	tok := extractToken(r)
 	if tok == "" {
-		return false
+		return false, ""
 	}
 
 	m.mu.RLock()
 	apiKey := m.data.APIKey
 	sess, hasSess := m.sessions[tok]
+	var matchedClientID string
+	var matchedClientEnabled bool
+	for _, c := range m.data.Clients {
+		if len(tok) == len(c.Token) && subtle.ConstantTimeCompare([]byte(tok), []byte(c.Token)) == 1 {
+			matchedClientID = c.ID
+			matchedClientEnabled = c.Enabled
+			break
+		}
+	}
 	m.mu.RUnlock()
 
 	if apiKey != "" && len(tok) == len(apiKey) && subtle.ConstantTimeCompare([]byte(tok), []byte(apiKey)) == 1 {
-		return true
+		return true, ""
+	}
+	if matchedClientID != "" {
+		if !matchedClientEnabled {
+			return false, ""
+		}
+		m.TouchClient(matchedClientID)
+		return true, matchedClientID
 	}
 	if hasSess {
 		if time.Now().Before(sess.expiresAt) {
-			return true
+			return true, ""
 		}
 		m.mu.Lock()
 		delete(m.sessions, tok)
 		m.mu.Unlock()
 	}
-	return false
+	return false, ""
+}
+
+func (m *AuthManager) ListClients() []ClientToken {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]ClientToken, len(m.data.Clients))
+	copy(out, m.data.Clients)
+	return out
+}
+
+func (m *AuthManager) CreateClient(name string) (ClientToken, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ClientToken{}, errors.New("client name is required")
+	}
+	if len(trimmed) > 48 {
+		trimmed = trimmed[:48]
+	}
+	c := ClientToken{
+		ID:        "cl_" + randomHex(6),
+		Name:      trimmed,
+		Token:     "mz_" + randomHex(20),
+		Enabled:   true,
+		CreatedAt: time.Now().UnixMilli(),
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.data.Clients = append(m.data.Clients, c)
+	m.data.UpdatedAt = time.Now().UnixMilli()
+	if err := m.saveLocked(); err != nil {
+		return ClientToken{}, err
+	}
+	log.Printf("client created: %s (%s)", c.Name, c.ID)
+	return c, nil
+}
+
+func (m *AuthManager) UpdateClient(id string, name *string, enabled *bool) (ClientToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.data.Clients {
+		if m.data.Clients[i].ID == id {
+			if name != nil {
+				trimmed := strings.TrimSpace(*name)
+				if trimmed != "" {
+					if len(trimmed) > 48 {
+						trimmed = trimmed[:48]
+					}
+					m.data.Clients[i].Name = trimmed
+				}
+			}
+			if enabled != nil {
+				m.data.Clients[i].Enabled = *enabled
+			}
+			m.data.UpdatedAt = time.Now().UnixMilli()
+			if err := m.saveLocked(); err != nil {
+				return ClientToken{}, err
+			}
+			return m.data.Clients[i], nil
+		}
+	}
+	return ClientToken{}, errors.New("client not found")
+}
+
+func (m *AuthManager) DeleteClient(id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.data.Clients {
+		if m.data.Clients[i].ID == id {
+			name := m.data.Clients[i].Name
+			m.data.Clients = append(m.data.Clients[:i], m.data.Clients[i+1:]...)
+			m.data.UpdatedAt = time.Now().UnixMilli()
+			if err := m.saveLocked(); err != nil {
+				return false, err
+			}
+			log.Printf("client deleted: %s (%s)", name, id)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *AuthManager) TouchClient(id string) {
+	now := time.Now().UnixMilli()
+	m.mu.Lock()
+	for i := range m.data.Clients {
+		if m.data.Clients[i].ID == id {
+			if now-m.data.Clients[i].LastUsedAt >= 30_000 {
+				m.data.Clients[i].LastUsedAt = now
+				_ = m.saveLocked()
+			}
+			break
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (m *AuthManager) AddClientBytes(id string, n int64) {
+	if id == "" || n <= 0 {
+		return
+	}
+	m.mu.Lock()
+	for i := range m.data.Clients {
+		if m.data.Clients[i].ID == id {
+			m.data.Clients[i].BytesUsed += uint64(n)
+			m.data.Clients[i].LastUsedAt = time.Now().UnixMilli()
+			_ = m.saveLocked()
+			break
+		}
+	}
+	m.mu.Unlock()
 }

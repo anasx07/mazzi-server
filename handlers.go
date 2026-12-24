@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const serverVersion = "0.4.0"
+const serverVersion = "0.5.0"
 
 type Server struct {
 	store      *Store
@@ -21,6 +21,7 @@ type Server struct {
 	auth       *AuthManager
 	updater    *UpdateManager
 	metrics    *MetricsCollector
+	logs       *LogBuffer
 	maxCacheGB int64
 	maxAgeDays int
 }
@@ -339,14 +340,23 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 	s.metrics.StreamStart()
 	defer s.metrics.StreamEnd()
 
+	_, clientID := s.auth.ValidateRequestClient(r)
+	var clientBytes int64
+
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	cw := &countingResponseWriter{
 		ResponseWriter: w,
-		onWrite:        s.metrics.AddStreamedBytes,
+		onWrite: func(n int64) {
+			s.metrics.AddStreamedBytes(n)
+			clientBytes += n
+		},
 	}
 	// http.ServeContent natively handles HTTP Range (206 Partial Content) & Accept-Ranges.
 	http.ServeContent(cw, r, track.FileName, info.ModTime(), f)
+	if clientID != "" && clientBytes > 0 {
+		s.auth.AddClientBytes(clientID, clientBytes)
+	}
 }
 
 func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
@@ -461,4 +471,67 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		"playlists":   len(body.Library.Playlists),
 		"savedTracks": len(body.Library.SavedTracks),
 	})
+}
+
+func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"clients": s.auth.ListClients()})
+}
+
+func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	c, err := s.auth.CreateClient(req.Name)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	defer r.Body.Close()
+	var req struct {
+		Name    *string `json:"name"`
+		Enabled *bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	c, err := s.auth.UpdateClient(id, req.Name, req.Enabled)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	deleted, err := s.auth.DeleteClient(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
+func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"lines": s.logs.Lines()})
+}
+
+func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {
+	s.logs.Clear()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
