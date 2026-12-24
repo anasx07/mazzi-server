@@ -56,11 +56,13 @@ func main() {
 	}
 	downloader := NewDownloadManager(store, workers)
 	updater := NewUpdateManager(githubRepo)
+	metrics := NewMetricsCollector(dataDir)
 	srv := &Server{
 		store:      store,
 		downloader: downloader,
 		auth:       auth,
 		updater:    updater,
+		metrics:    metrics,
 		maxCacheGB: maxCacheGB,
 		maxAgeDays: maxAgeDays,
 	}
@@ -103,6 +105,9 @@ func main() {
 	mux.HandleFunc("POST /api/cache/cleanup", srv.requireAuth(srv.handleCacheCleanup))
 	mux.HandleFunc("GET /api/update/check", srv.requireAuth(srv.handleCheckUpdate))
 	mux.HandleFunc("POST /api/update/apply", srv.requireAuth(srv.handleApplyUpdate))
+	mux.HandleFunc("GET /api/metrics", srv.requireAuth(srv.handleMetrics))
+	mux.HandleFunc("GET /api/backup", srv.requireAuth(srv.handleBackup))
+	mux.HandleFunc("POST /api/backup/restore", srv.requireAuth(srv.handleRestoreBackup))
 
 	// Embedded Web UI served from the same binary & port.
 	webFS, err := fs.Sub(embeddedWeb, "web")

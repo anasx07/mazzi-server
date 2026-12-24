@@ -13,15 +13,29 @@ import (
 	"time"
 )
 
-const serverVersion = "0.3.0"
+const serverVersion = "0.4.0"
 
 type Server struct {
 	store      *Store
 	downloader *DownloadManager
 	auth       *AuthManager
 	updater    *UpdateManager
+	metrics    *MetricsCollector
 	maxCacheGB int64
 	maxAgeDays int
+}
+
+type countingResponseWriter struct {
+	http.ResponseWriter
+	onWrite func(int64)
+}
+
+func (cw *countingResponseWriter) Write(p []byte) (int, error) {
+	n, err := cw.ResponseWriter.Write(p)
+	if n > 0 && cw.onWrite != nil {
+		cw.onWrite(int64(n))
+	}
+	return n, err
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -187,7 +201,18 @@ func (s *Server) handleSaveLibrary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTracks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"tracks": s.store.ListTracks()})
+	tracks := s.store.ListTracks()
+	pinned := s.store.PinnedIDs()
+	type trackItem struct {
+		StoredTrack
+		Pinned bool `json:"pinned"`
+	}
+	out := make([]trackItem, 0, len(tracks))
+	for _, t := range tracks {
+		_, isPinned := pinned[sanitizeID(t.ID)]
+		out = append(out, trackItem{StoredTrack: t, Pinned: isPinned})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
 }
 
 func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
@@ -311,10 +336,17 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.store.TouchTrack(id)
+	s.metrics.StreamStart()
+	defer s.metrics.StreamEnd()
+
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
+	cw := &countingResponseWriter{
+		ResponseWriter: w,
+		onWrite:        s.metrics.AddStreamedBytes,
+	}
 	// http.ServeContent natively handles HTTP Range (206 Partial Content) & Accept-Ranges.
-	http.ServeContent(w, r, track.FileName, info.ModTime(), f)
+	http.ServeContent(cw, r, track.FileName, info.ModTime(), f)
 }
 
 func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
@@ -388,5 +420,45 @@ func (s *Server) handleApplyUpdate(w http.ResponseWriter, r *http.Request) {
 		"ok":         true,
 		"updatedTo":  ver,
 		"restarting": true,
+	})
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.metrics.Snapshot())
+}
+
+func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
+	payload := map[string]any{
+		"version":    serverVersion,
+		"exportedAt": time.Now().UTC().Format(time.RFC3339),
+		"library":    s.store.GetLibrary(),
+		"tracks":     s.store.ListTracks(),
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="mazzi-backup.json"`)
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(payload)
+}
+
+func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+	var body struct {
+		Library LibraryState `json:"library"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid backup JSON: "+err.Error())
+		return
+	}
+	if err := s.store.SaveLibrary(body.Library); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"playlists":   len(body.Library.Playlists),
+		"savedTracks": len(body.Library.SavedTracks),
 	})
 }

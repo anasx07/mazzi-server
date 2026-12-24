@@ -1,19 +1,32 @@
 (() => {
   const loginView = document.getElementById("loginView");
-  const appView = document.getElementById("appView");
+  const appShell = document.getElementById("appShell");
   const playerBar = document.getElementById("playerBar");
   const loginForm = document.getElementById("loginForm");
   const loginError = document.getElementById("loginError");
   const loginBtn = document.getElementById("loginBtn");
 
-  const userBadge = document.getElementById("userBadge");
-  const versionBadge = document.getElementById("versionBadge");
-  const accountBtn = document.getElementById("accountBtn");
-  const refreshBtn = document.getElementById("refreshBtn");
-  const logoutBtn = document.getElementById("logoutBtn");
+  const sidebar = document.getElementById("sidebar");
+  const sidebarToggle = document.getElementById("sidebarToggle");
+  const navItems = Array.from(document.querySelectorAll(".nav-item[data-view]"));
+  const views = Array.from(document.querySelectorAll(".view"));
 
-  const accountModal = document.getElementById("accountModal");
-  const closeAccountBtn = document.getElementById("closeAccountBtn");
+  const topVersion = document.getElementById("topVersion");
+  const sidebarVersion = document.getElementById("sidebarVersion");
+  const userPill = document.getElementById("userPill");
+  const logoutBtn = document.getElementById("logoutBtn");
+  const topRefreshBtn = document.getElementById("topRefreshBtn");
+  const topBackupBtn = document.getElementById("topBackupBtn");
+  const topCleanupBtn = document.getElementById("topCleanupBtn");
+  const topUpdateBtn = document.getElementById("topUpdateBtn");
+
+  const updateBanner = document.getElementById("updateBanner");
+  const updateText = document.getElementById("updateText");
+  const updateNotesLink = document.getElementById("updateNotesLink");
+  const applyUpdateBtn = document.getElementById("applyUpdateBtn");
+  const updateStatusText = document.getElementById("updateStatusText");
+  const checkUpdateBtn = document.getElementById("checkUpdateBtn");
+
   const credsForm = document.getElementById("credsForm");
   const saveCredsBtn = document.getElementById("saveCredsBtn");
   const newUsernameInput = document.getElementById("newUsername");
@@ -22,24 +35,22 @@
   const apiKeyDisplay = document.getElementById("apiKeyDisplay");
   const copyKeyBtn = document.getElementById("copyKeyBtn");
   const rotateKeyBtn = document.getElementById("rotateKeyBtn");
-  const updateBanner = document.getElementById("updateBanner");
-  const updateText = document.getElementById("updateText");
-  const updateNotesLink = document.getElementById("updateNotesLink");
-  const applyUpdateBtn = document.getElementById("applyUpdateBtn");
-  const updateStatusText = document.getElementById("updateStatusText");
-  const checkUpdateBtn = document.getElementById("checkUpdateBtn");
+  const backupBtn = document.getElementById("backupBtn");
+  const restoreFile = document.getElementById("restoreFile");
+  const cleanupBtn = document.getElementById("cleanupBtn");
+  const cacheSummary = document.getElementById("cacheSummary");
 
-  const statTracks = document.getElementById("statTracks");
-  const statStorage = document.getElementById("statStorage");
-  const statYtDlp = document.getElementById("statYtDlp");
-  const statFfmpeg = document.getElementById("statFfmpeg");
   const uploadForm = document.getElementById("uploadForm");
   const uploadBtn = document.getElementById("uploadBtn");
   const downloadForm = document.getElementById("downloadForm");
   const dlBtn = document.getElementById("dlBtn");
   const jobsList = document.getElementById("jobsList");
-  const tracksList = document.getElementById("tracksList");
+
   const searchInput = document.getElementById("searchInput");
+  const sortSelect = document.getElementById("sortSelect");
+  const tracksTbody = document.getElementById("tracksTbody");
+  const libSummary = document.getElementById("libSummary");
+
   const audioEl = document.getElementById("audioEl");
   const nowTitle = document.getElementById("nowTitle");
   const nowArtist = document.getElementById("nowArtist");
@@ -47,33 +58,99 @@
 
   let allTracks = [];
   let activeTrackId = null;
-  let toastTimer = null;
   let authenticated = false;
+  let toastTimer = null;
+  let latestHealth = null;
 
   function showToast(msg) {
     toastEl.textContent = msg;
     toastEl.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toastEl.hidden = true;
-    }, 3200);
+    toastTimer = setTimeout(() => (toastEl.hidden = true), 3400);
   }
 
   function formatBytes(bytes) {
-    if (!bytes) return "0 B";
+    if (!bytes || bytes <= 0) return "0 B";
     const units = ["B", "KB", "MB", "GB", "TB"];
     const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
     return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
   }
 
-  function showLogin(errMsg = "") {
+  function formatUptime(sec) {
+    if (!sec || sec <= 0) return "—";
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${sec % 60}s`;
+  }
+
+  function formatRelative(ms) {
+    if (!ms) return "Never";
+    const diff = Math.max(0, Date.now() - ms);
+    const s = Math.floor(diff / 1000);
+    if (s < 60) return "Just now";
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h ago`;
+    return `${Math.floor(h / 24)}d ago`;
+  }
+
+  function renderSparkline(svgId, values, maxVal, color) {
+    const svg = document.getElementById(svgId);
+    if (!svg) return;
+    const vb = svg.getAttribute("viewBox").split(" ").map(Number);
+    const w = vb[2];
+    const h = vb[3];
+    if (!values || values.length < 2) {
+      svg.innerHTML = `<line x1="0" y1="${h - 2}" x2="${w}" y2="${h - 2}" stroke="${color}" stroke-opacity="0.35" stroke-width="1.5"/>`;
+      return;
+    }
+    const peak = Math.max(maxVal || 1, ...values, 1);
+    const step = w / Math.max(1, values.length - 1);
+    const pts = values.map((v, i) => {
+      const x = (i * step).toFixed(1);
+      const y = (h - 3 - Math.min(1, v / peak) * (h - 8)).toFixed(1);
+      return `${x},${y}`;
+    });
+    const areaPts = `0,${h} ${pts.join(" ")} ${w},${h}`;
+    const gradId = `${svgId}_g`;
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${color}" stop-opacity="0.35"/>
+          <stop offset="100%" stop-color="${color}" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      <polygon points="${areaPts}" fill="url(#${gradId})"/>
+      <polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    `;
+  }
+
+  function switchView(name) {
+    for (const btn of navItems) {
+      btn.classList.toggle("active", btn.dataset.view === name);
+    }
+    for (const v of views) {
+      v.hidden = v.id !== `view-${name}`;
+    }
+    window.location.hash = name;
+  }
+
+  sidebarToggle.onclick = () => sidebar.classList.toggle("collapsed");
+  for (const btn of navItems) {
+    btn.onclick = () => switchView(btn.dataset.view);
+  }
+
+  function showLogin(msg = "") {
     authenticated = false;
     loginView.hidden = false;
-    appView.hidden = true;
+    appShell.hidden = true;
     playerBar.hidden = true;
-    accountModal.hidden = true;
-    if (errMsg) {
-      loginError.textContent = errMsg;
+    if (msg) {
+      loginError.textContent = msg;
       loginError.hidden = false;
     } else {
       loginError.hidden = true;
@@ -83,18 +160,15 @@
   function showApp() {
     authenticated = true;
     loginView.hidden = true;
-    appView.hidden = false;
+    appShell.hidden = false;
     playerBar.hidden = false;
+    const initial = (window.location.hash || "#overview").slice(1);
+    const valid = navItems.some((b) => b.dataset.view === initial);
+    switchView(valid ? initial : "overview");
   }
 
   async function apiFetch(url, options = {}) {
-    const res = await fetch(url, {
-      credentials: "same-origin",
-      ...options,
-      headers: {
-        ...(options.headers || {}),
-      },
-    });
+    const res = await fetch(url, { credentials: "same-origin", ...options });
     if (res.status === 401 && url !== "/api/auth/login") {
       showLogin();
       throw new Error("Please sign in");
@@ -102,8 +176,8 @@
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
-        const data = await res.json();
-        if (data.error) msg = data.error;
+        const d = await res.json();
+        if (d.error) msg = d.error;
       } catch {
         // ignore
       }
@@ -114,7 +188,7 @@
 
   async function loadMe() {
     const me = await apiFetch("/api/auth/me");
-    userBadge.textContent = me.username;
+    userPill.textContent = me.username;
     newUsernameInput.value = me.username;
     apiKeyDisplay.value = me.apiKey || "";
   }
@@ -122,13 +196,59 @@
   async function loadHealth() {
     try {
       const h = await apiFetch("/api/health");
-      versionBadge.textContent = `v${h.version}`;
-      statTracks.textContent = String(h.trackCount);
-      statStorage.textContent = formatBytes(h.storageBytes);
-      statYtDlp.textContent = h.ytDlpAvailable ? h.ytDlpVersion || "Ready" : "Missing";
-      statYtDlp.style.color = h.ytDlpAvailable ? "#1db954" : "#f87171";
-      statFfmpeg.textContent = h.ffmpegAvailable ? h.ffmpegVersion || "Ready" : "Missing";
-      statFfmpeg.style.color = h.ffmpegAvailable ? "#1db954" : "#f87171";
+      latestHealth = h;
+      topVersion.textContent = `v${h.version}`;
+      sidebarVersion.textContent = `v${h.version}`;
+      document.getElementById("mTracks").textContent = String(h.trackCount);
+      document.getElementById("mTracksSub").textContent = `${formatBytes(h.storageBytes)} used · ${h.playlistCount} playlists`;
+      document.getElementById("mQueue").textContent = `${h.queuedJobs} jobs`;
+
+      const maxBytes = (h.maxCacheGb || 35) * 1024 * 1024 * 1024;
+      const pct = Math.min(100, (h.storageBytes / maxBytes) * 100);
+      document.getElementById("mCacheBar").style.width = `${pct.toFixed(1)}%`;
+      document.getElementById("mCachePolicy").textContent =
+        h.maxAgeDays > 0 ? `${h.maxCacheGb} GB / ${h.maxAgeDays}d` : `${h.maxCacheGb} GB LRU`;
+      cacheSummary.textContent = `Policy: ${h.maxCacheGb} GB LRU · TTL: ${h.maxAgeDays > 0 ? h.maxAgeDays + " days" : "Off"} · Pinned tracks (Liked & Playlists) are never evicted.`;
+
+      const ytEl = document.getElementById("infoYtDlp");
+      ytEl.textContent = h.ytDlpAvailable ? h.ytDlpVersion || "Ready" : "Missing";
+      ytEl.style.color = h.ytDlpAvailable ? "#1db954" : "#f87171";
+
+      const ffEl = document.getElementById("infoFfmpeg");
+      ffEl.textContent = h.ffmpegAvailable ? h.ffmpegVersion || "Ready" : "Missing";
+      ffEl.style.color = h.ffmpegAvailable ? "#1db954" : "#f87171";
+    } catch {
+      // ignore
+    }
+  }
+
+  async function loadMetrics() {
+    try {
+      const m = await apiFetch("/api/metrics");
+      document.getElementById("mCpu").textContent = `${m.cpuPercent.toFixed(1)}%`;
+      document.getElementById("mCpuSub").textContent = `${m.cpuCores} core${m.cpuCores > 1 ? "s" : ""}`;
+      renderSparkline("sparkCpu", m.cpuHistory, 100, "#3b82f6");
+
+      document.getElementById("mRam").textContent = `${m.ramPercent.toFixed(1)}%`;
+      document.getElementById("mRamSub").textContent =
+        m.ramTotalBytes > 0 ? `${formatBytes(m.ramUsedBytes)} / ${formatBytes(m.ramTotalBytes)}` : "Linux metric";
+      renderSparkline("sparkRam", m.ramHistory, 100, "#3b82f6");
+
+      document.getElementById("mDisk").textContent = `${m.diskPercent.toFixed(1)}%`;
+      document.getElementById("mDiskSub").textContent =
+        m.diskTotalBytes > 0 ? `${formatBytes(m.diskUsedBytes)} / ${formatBytes(m.diskTotalBytes)}` : "Linux metric";
+      document.getElementById("mDiskBar").style.width = `${Math.min(100, m.diskPercent)}%`;
+
+      document.getElementById("mSpeed").textContent = `${formatBytes(m.streamSpeedBps)}/s`;
+      document.getElementById("mActiveStreams").textContent = String(m.activeStreams);
+      document.getElementById("mStreamedTotal").textContent = formatBytes(m.streamedBytes);
+      renderSparkline("sparkSpeed", m.speedHistory, 50, "#3b82f6");
+
+      document.getElementById("infoArch").textContent = `${m.goos}/${m.goarch}`;
+      document.getElementById("infoProcRam").textContent = formatBytes(m.processRamBytes);
+      document.getElementById("infoGoroutines").textContent = String(m.goroutines);
+      document.getElementById("infoServerUp").textContent = formatUptime(m.serverUptimeSec);
+      document.getElementById("infoOsUp").textContent = formatUptime(m.osUptimeSec);
     } catch {
       // ignore
     }
@@ -136,42 +256,60 @@
 
   function renderTracks() {
     const q = searchInput.value.trim().toLowerCase();
-    const filtered = q
+    const sort = sortSelect.value;
+    let list = q
       ? allTracks.filter(
           (t) =>
             (t.title || "").toLowerCase().includes(q) ||
             (t.artist || "").toLowerCase().includes(q) ||
             (t.album || "").toLowerCase().includes(q)
         )
-      : allTracks;
+      : [...allTracks];
 
-    if (filtered.length === 0) {
-      tracksList.innerHTML =
-        '<div class="empty">No matching tracks found on the server.</div>';
+    if (sort === "played") list.sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
+    else if (sort === "size") list.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+    else if (sort === "title") list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    else list.sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+
+    libSummary.textContent = `${list.length} of ${allTracks.length} tracks · ${formatBytes(list.reduce((s, t) => s + (t.sizeBytes || 0), 0))}`;
+
+    if (list.length === 0) {
+      tracksTbody.innerHTML = `<tr><td colspan="6" class="empty">No matching tracks found.</td></tr>`;
       return;
     }
 
-    tracksList.innerHTML = "";
-    for (const t of filtered) {
-      const row = document.createElement("div");
-      row.className = `track-row${t.id === activeTrackId ? " active" : ""}`;
+    tracksTbody.innerHTML = "";
+    for (const t of list) {
+      const tr = document.createElement("tr");
+      if (t.id === activeTrackId) tr.className = "active-row";
 
-      const meta = document.createElement("div");
-      meta.className = "track-meta";
-      meta.innerHTML = `<div class="track-title"></div><div class="track-sub"></div>`;
-      meta.querySelector(".track-title").textContent = t.title || t.fileName;
-      meta.querySelector(".track-sub").textContent =
-        `${t.artist || "Unknown Artist"}${t.album ? " · " + t.album : ""}`;
+      const tdTrack = document.createElement("td");
+      tdTrack.innerHTML = `<div class="track-title-cell"></div><div class="track-artist-cell"></div>`;
+      tdTrack.querySelector(".track-title-cell").textContent = t.title || t.fileName;
+      tdTrack.querySelector(".track-artist-cell").textContent = t.artist || "Unknown Artist";
 
-      const actions = document.createElement("div");
-      actions.className = "track-actions";
+      const tdAlbum = document.createElement("td");
+      tdAlbum.textContent = t.album || "—";
 
-      const size = document.createElement("span");
-      size.className = "size-pill";
-      size.textContent = formatBytes(t.sizeBytes);
+      const tdStatus = document.createElement("td");
+      tdStatus.innerHTML = t.pinned
+        ? `<span class="badge-green">Pinned</span>`
+        : `<span class="badge-muted">Cached</span>`;
+
+      const tdPlayed = document.createElement("td");
+      tdPlayed.textContent = formatRelative(t.lastPlayedAt || t.uploadedAt);
+
+      const tdSize = document.createElement("td");
+      tdSize.className = "mono";
+      tdSize.textContent = formatBytes(t.sizeBytes);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "right";
+      const wrap = document.createElement("div");
+      wrap.className = "actions-cell";
 
       const playBtn = document.createElement("button");
-      playBtn.className = "btn btn-play";
+      playBtn.className = "btn btn-primary";
       playBtn.textContent = t.id === activeTrackId ? "Playing" : "Play";
       playBtn.onclick = () => playTrack(t);
 
@@ -180,9 +318,11 @@
       delBtn.textContent = "Delete";
       delBtn.onclick = () => deleteTrack(t.id, t.title);
 
-      actions.append(size, playBtn, delBtn);
-      row.append(meta, actions);
-      tracksList.appendChild(row);
+      wrap.append(playBtn, delBtn);
+      tdAct.append(wrap);
+
+      tr.append(tdTrack, tdAlbum, tdStatus, tdPlayed, tdSize, tdAct);
+      tracksTbody.appendChild(tr);
     }
   }
 
@@ -217,16 +357,16 @@
       allTracks = data.tracks || [];
       renderTracks();
     } catch {
-      // handled by apiFetch
+      // handled
     }
   }
 
   async function loadJobs() {
     try {
       const data = await apiFetch("/api/downloads");
-      const jobs = (data.jobs || []).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
+      const jobs = (data.jobs || []).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
       if (!jobs.length) {
-        jobsList.innerHTML = "";
+        jobsList.innerHTML = `<div class="empty">No active or recent download jobs.</div>`;
         return;
       }
       jobsList.innerHTML = "";
@@ -237,8 +377,7 @@
         label.textContent = `${j.artist ? j.artist + " - " : ""}${j.title || j.query || j.trackId}`;
         const status = document.createElement("span");
         status.className = `job-status${j.status === "error" ? " error" : ""}`;
-        status.textContent =
-          j.status === "downloading" ? `${Math.round(j.percent)}%` : j.status;
+        status.textContent = j.status === "downloading" ? `${Math.round(j.percent)}%` : j.status;
         status.title = j.message || "";
         el.append(label, status);
         jobsList.appendChild(el);
@@ -271,59 +410,66 @@
       } else {
         updateBanner.hidden = true;
         updateStatusText.textContent = `Up to date (v${st.currentVersion})`;
-        if (force) showToast("Already on the latest version");
+        if (force) showToast(`Up to date (v${st.currentVersion})`);
       }
     } catch {
-      // ignore silent check failures
+      // ignore
     }
   }
 
-  checkUpdateBtn.onclick = async () => {
-    checkUpdateBtn.disabled = true;
-    await checkUpdates(true);
-    checkUpdateBtn.disabled = false;
-  };
-
-  applyUpdateBtn.onclick = async () => {
-    if (!confirm("Download and install the latest release? The server will restart automatically.")) {
-      return;
-    }
-    applyUpdateBtn.disabled = true;
-    applyUpdateBtn.textContent = "Updating...";
+  async function runCleanup() {
     try {
-      const res = await apiFetch("/api/update/apply", { method: "POST" });
-      showToast(`Updated to v${res.updatedTo} — restarting...`);
-      setTimeout(() => window.location.reload(), 3500);
-    } catch (err) {
-      showToast(`Update failed: ${err.message}`);
-      applyUpdateBtn.disabled = false;
-      applyUpdateBtn.textContent = "Update Now";
+      const res = await apiFetch("/api/cache/cleanup", { method: "POST" });
+      showToast(
+        `Cleanup done: removed ${res.removedCount} tracks, freed ${formatBytes(res.freedBytes)} (${res.pinnedCount} pinned)`
+      );
+      await refreshAll();
+    } catch (e) {
+      showToast(`Cleanup failed: ${e.message}`);
     }
-  };
+  }
+
+  async function downloadBackup() {
+    try {
+      const res = await fetch("/api/backup", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mazzi-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Backup downloaded");
+    } catch (e) {
+      showToast(`Backup failed: ${e.message}`);
+    }
+  }
 
   async function refreshAll() {
     if (!authenticated) return;
-    await Promise.all([loadHealth(), loadTracks(), loadJobs()]);
+    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs()]);
   }
 
+  // Events
   loginForm.onsubmit = async (e) => {
     e.preventDefault();
     loginError.hidden = true;
     loginBtn.disabled = true;
     try {
-      const username = document.getElementById("loginUsername").value.trim();
-      const password = document.getElementById("loginPassword").value;
       await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({
+          username: document.getElementById("loginUsername").value.trim(),
+          password: document.getElementById("loginPassword").value,
+        }),
       });
       document.getElementById("loginPassword").value = "";
       showApp();
       await loadMe();
       await refreshAll();
       void checkUpdates(false);
-      showToast("Signed in");
     } catch (err) {
       loginError.textContent = err.message;
       loginError.hidden = false;
@@ -342,15 +488,29 @@
     showLogin();
   };
 
-  accountBtn.onclick = async () => {
-    await loadMe().catch(() => {});
-    accountModal.hidden = false;
-  };
-  closeAccountBtn.onclick = () => {
-    accountModal.hidden = true;
-  };
-  accountModal.onclick = (e) => {
-    if (e.target === accountModal) accountModal.hidden = true;
+  topRefreshBtn.onclick = () => void refreshAll();
+  topBackupBtn.onclick = () => void downloadBackup();
+  backupBtn.onclick = () => void downloadBackup();
+  topCleanupBtn.onclick = () => void runCleanup();
+  cleanupBtn.onclick = () => void runCleanup();
+  topUpdateBtn.onclick = () => void checkUpdates(true);
+  checkUpdateBtn.onclick = () => void checkUpdates(true);
+  searchInput.oninput = renderTracks;
+  sortSelect.onchange = renderTracks;
+
+  applyUpdateBtn.onclick = async () => {
+    if (!confirm("Install latest release and restart Mazzi Server?")) return;
+    applyUpdateBtn.disabled = true;
+    applyUpdateBtn.textContent = "Updating...";
+    try {
+      const res = await apiFetch("/api/update/apply", { method: "POST" });
+      showToast(`Updated to v${res.updatedTo} — restarting...`);
+      setTimeout(() => window.location.reload(), 3500);
+    } catch (err) {
+      showToast(`Update failed: ${err.message}`);
+      applyUpdateBtn.disabled = false;
+      applyUpdateBtn.textContent = "Update Now";
+    }
   };
 
   credsForm.onsubmit = async (e) => {
@@ -366,7 +526,7 @@
           newPassword: newPasswordInput.value,
         }),
       });
-      userBadge.textContent = res.username;
+      userPill.textContent = res.username;
       currentPasswordInput.value = "";
       newPasswordInput.value = "";
       showToast("Login credentials updated!");
@@ -389,9 +549,7 @@
   };
 
   rotateKeyBtn.onclick = async () => {
-    if (!confirm("Generate a new API Key? You will need to update Mazzi Desktop Settings.")) {
-      return;
-    }
+    if (!confirm("Rotate API Key? Update Mazzi Desktop Settings after rotating.")) return;
     try {
       const res = await apiFetch("/api/auth/rotate-api-key", { method: "POST" });
       apiKeyDisplay.value = res.apiKey;
@@ -401,14 +559,30 @@
     }
   };
 
-  refreshBtn.onclick = () => void refreshAll();
-  searchInput.oninput = renderTracks;
+  restoreFile.onchange = async () => {
+    const file = restoreFile.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await apiFetch("/api/backup/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ library: parsed.library || parsed }),
+      });
+      showToast(`Restored ${res.playlists} playlists & ${res.savedTracks} liked tracks`);
+      await refreshAll();
+    } catch (err) {
+      showToast(`Restore failed: ${err.message}`);
+    } finally {
+      restoreFile.value = "";
+    }
+  };
 
   uploadForm.onsubmit = async (e) => {
     e.preventDefault();
     const fileInput = document.getElementById("uploadFile");
     if (!fileInput.files.length) return;
-
     const fd = new FormData();
     fd.append("file", fileInput.files[0]);
     const title = document.getElementById("uploadTitle").value.trim();
@@ -419,10 +593,7 @@
     uploadBtn.disabled = true;
     uploadBtn.textContent = "Uploading...";
     try {
-      const saved = await apiFetch("/api/tracks/upload", {
-        method: "POST",
-        body: fd,
-      });
+      const saved = await apiFetch("/api/tracks/upload", { method: "POST", body: fd });
       showToast(`Uploaded "${saved.title}"`);
       uploadForm.reset();
       await refreshAll();
@@ -440,7 +611,6 @@
     const artist = document.getElementById("dlArtist").value.trim();
     const title = document.getElementById("dlTitle").value.trim();
     if (!query) return;
-
     dlBtn.disabled = true;
     try {
       const job = await apiFetch("/api/download", {
@@ -458,14 +628,18 @@
     }
   };
 
+  // Live polling (metrics every 2s like 3x-ui, health/jobs every 4s)
+  setInterval(() => {
+    if (authenticated) void loadMetrics();
+  }, 2000);
   setInterval(() => {
     if (authenticated) {
-      void loadJobs();
       void loadHealth();
+      void loadJobs();
     }
   }, 4000);
 
-  // Boot: check if session cookie is already valid.
+  // Boot
   (async () => {
     try {
       await loadMe();
