@@ -101,6 +101,7 @@ func main() {
 	mux.HandleFunc("GET /api/library", srv.requireAuth(srv.handleGetLibrary))
 	mux.HandleFunc("PUT /api/library", srv.requireAuth(srv.handleSaveLibrary))
 	mux.HandleFunc("GET /api/tracks", srv.requireAuth(srv.handleListTracks))
+	mux.HandleFunc("GET /api/tracks/resolve", srv.requireAuth(srv.handleResolveTrack))
 	mux.HandleFunc("POST /api/tracks/upload", srv.requireAuth(srv.handleUploadTrack))
 	mux.HandleFunc("GET /api/stream/{id}", srv.requireAuth(srv.handleStreamTrack))
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAuth(srv.handleDeleteTrack))

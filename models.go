@@ -38,18 +38,21 @@ type LibraryState struct {
 
 // StoredTrack represents an audio file saved on the server.
 type StoredTrack struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Artist       string `json:"artist"`
-	Album        string `json:"album"`
-	DurationMs   uint64 `json:"durationMs"`
-	CoverURL     string `json:"coverUrl,omitempty"`
-	FileName     string `json:"fileName"`
-	Ext          string `json:"ext"`
-	SizeBytes    int64  `json:"sizeBytes"`
-	UploadedAt   int64  `json:"uploadedAt"`
-	LastPlayedAt int64  `json:"lastPlayedAt,omitempty"`
-	StreamURL    string `json:"streamUrl"`
+	ID           string   `json:"id"`
+	ISRC         string   `json:"isrc,omitempty"`
+	CanonicalKey string   `json:"canonicalKey,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
+	Title        string   `json:"title"`
+	Artist       string   `json:"artist"`
+	Album        string   `json:"album"`
+	DurationMs   uint64   `json:"durationMs"`
+	CoverURL     string   `json:"coverUrl,omitempty"`
+	FileName     string   `json:"fileName"`
+	Ext          string   `json:"ext"`
+	SizeBytes    int64    `json:"sizeBytes"`
+	UploadedAt   int64    `json:"uploadedAt"`
+	LastPlayedAt int64    `json:"lastPlayedAt,omitempty"`
+	StreamURL    string   `json:"streamUrl"`
 }
 
 // CleanupResult reports what an LRU/TTL cache cleanup removed.

@@ -103,8 +103,13 @@ func (m *DownloadManager) Enqueue(job DownloadJob) DownloadJob {
 	job.TrackID = sanitizeID(job.TrackID)
 	job.UpdatedAt = time.Now().UnixMilli()
 
-	// Deduplicate: return immediately if audio is already stored.
-	if existing, _, ok := m.store.GetTrack(job.TrackID); ok {
+	// Deduplicate: return immediately if canonical audio is already stored.
+	if existing, ok := m.store.FindCanonical(job.TrackID, "", job.Artist, job.Title); ok {
+		if job.TrackID != "" && job.TrackID != existing.ID {
+			if updated, err := m.store.AddAlias(existing.ID, job.TrackID, ""); err == nil {
+				existing = updated
+			}
+		}
 		job.Status = "done"
 		job.Percent = 100
 		job.Message = "Already stored on server"
