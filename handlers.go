@@ -77,6 +77,23 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAdmin allows only an authenticated admin session cookie or the Master Admin API Key.
+// Scoped per-device client tokens (mz_...) are rejected with 403 Forbidden.
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ok, clientID := s.auth.ValidateRequestClient(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized: please sign in")
+			return
+		}
+		if clientID != "" {
+			writeError(w, http.StatusForbidden, "forbidden: admin access required")
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var req struct {
