@@ -49,11 +49,17 @@ func main() {
 		}
 	}
 
-	auth, err := NewAuthManager(dataDir, adminUser, adminPass, apiKey)
+	db, err := OpenDatabase(dataDir)
+	if err != nil {
+		log.Fatalf("failed to initialize sqlite database: %v", err)
+	}
+	defer db.Close()
+
+	auth, err := NewAuthManager(dataDir, db, adminUser, adminPass, apiKey)
 	if err != nil {
 		log.Fatalf("failed to initialize auth: %v", err)
 	}
-	store, err := NewStore(dataDir)
+	store, err := NewStore(dataDir, db)
 	if err != nil {
 		log.Fatalf("failed to initialize store: %v", err)
 	}

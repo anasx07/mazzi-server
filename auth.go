@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -47,10 +48,10 @@ type sessionEntry struct {
 	expiresAt time.Time
 }
 
-// AuthManager handles persistent admin credentials, API key auth, and sessions.
+// AuthManager handles SQLite-backed admin credentials, scoped client tokens, and sessions.
 type AuthManager struct {
 	mu       sync.RWMutex
-	filePath string
+	db       *sql.DB
 	data     AuthData
 	sessions map[string]sessionEntry
 }
@@ -74,26 +75,55 @@ func hashPassword(password, salt string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func NewAuthManager(dataDir, envUser, envPass, envAPIKey string) (*AuthManager, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, err
+func boolToInt(b bool) int {
+	if b {
+		return 1
 	}
-	path := filepath.Join(dataDir, "auth.json")
+	return 0
+}
+
+func NewAuthManager(dataDir string, db *sql.DB, envUser, envPass, envAPIKey string) (*AuthManager, error) {
 	m := &AuthManager{
-		filePath: path,
+		db:       db,
 		sessions: make(map[string]sessionEntry),
 	}
 
-	if raw, err := os.ReadFile(path); err == nil {
-		var d AuthData
-		if err := json.Unmarshal(raw, &d); err == nil && d.Username != "" && d.PasswordHash != "" {
-			if d.APIKey == "" && strings.TrimSpace(envAPIKey) != "" {
-				d.APIKey = strings.TrimSpace(envAPIKey)
+	// One-time migration from legacy auth.json if admin_auth table is empty.
+	var count int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM admin_auth WHERE id = 1`).Scan(&count)
+	if count == 0 {
+		legacyPath := filepath.Join(dataDir, "auth.json")
+		if raw, err := os.ReadFile(legacyPath); err == nil {
+			var d AuthData
+			if err := json.Unmarshal(raw, &d); err == nil && d.Username != "" && d.PasswordHash != "" {
+				if d.APIKey == "" && strings.TrimSpace(envAPIKey) != "" {
+					d.APIKey = strings.TrimSpace(envAPIKey)
+				}
+				if _, err := db.Exec(`
+					INSERT OR REPLACE INTO admin_auth (id, username, password_salt, password_hash, api_key, updated_at)
+					VALUES (1, ?, ?, ?, ?, ?)`,
+					d.Username, d.PasswordSalt, d.PasswordHash, d.APIKey, d.UpdatedAt,
+				); err != nil {
+					return nil, err
+				}
+				for _, c := range d.Clients {
+					_, _ = db.Exec(`
+						INSERT OR IGNORE INTO clients (id, name, token, enabled, bytes_used, last_used_at, created_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?)`,
+						c.ID, c.Name, c.Token, boolToInt(c.Enabled), c.BytesUsed, c.LastUsedAt, c.CreatedAt,
+					)
+				}
+				log.Printf("sqlite migration: imported auth.json (admin + %d clients)", len(d.Clients))
+				count = 1
 			}
-			m.data = d
-			_ = m.saveLocked()
-			return m, nil
 		}
+	}
+
+	if count > 0 {
+		if err := m.loadFromDB(); err != nil {
+			return nil, err
+		}
+		return m, nil
 	}
 
 	// First run: seed admin account from env vars or secure random password.
@@ -111,22 +141,26 @@ func NewAuthManager(dataDir, envUser, envPass, envAPIKey string) (*AuthManager, 
 	if apiKey == "" {
 		apiKey = randomHex(24)
 	}
-
 	salt := randomHex(16)
+	now := time.Now().UnixMilli()
 	m.data = AuthData{
 		Username:     user,
 		PasswordSalt: salt,
 		PasswordHash: hashPassword(pass, salt),
 		APIKey:       apiKey,
-		UpdatedAt:    time.Now().UnixMilli(),
+		UpdatedAt:    now,
 	}
-	if err := m.saveLocked(); err != nil {
+	if _, err := db.Exec(`
+		INSERT INTO admin_auth (id, username, password_salt, password_hash, api_key, updated_at)
+		VALUES (1, ?, ?, ?, ?, ?)`,
+		m.data.Username, m.data.PasswordSalt, m.data.PasswordHash, m.data.APIKey, now,
+	); err != nil {
 		return nil, err
 	}
 
 	if generated {
 		log.Printf("========================================")
-		log.Printf("Initial Admin Login Created (saved in %s):", path)
+		log.Printf("Initial Admin Login Created (saved in mazzi.db):")
 		log.Printf("  Username: %s", user)
 		log.Printf("  Password: %s", pass)
 		log.Printf("========================================")
@@ -134,16 +168,34 @@ func NewAuthManager(dataDir, envUser, envPass, envAPIKey string) (*AuthManager, 
 	return m, nil
 }
 
-func (m *AuthManager) saveLocked() error {
-	raw, err := json.MarshalIndent(m.data, "", "  ")
+func (m *AuthManager) loadFromDB() error {
+	var d AuthData
+	if err := m.db.QueryRow(`
+		SELECT username, password_salt, password_hash, api_key, updated_at
+		FROM admin_auth WHERE id = 1`).Scan(
+		&d.Username, &d.PasswordSalt, &d.PasswordHash, &d.APIKey, &d.UpdatedAt,
+	); err != nil {
+		return err
+	}
+
+	rows, err := m.db.Query(`
+		SELECT id, name, token, enabled, bytes_used, last_used_at, created_at
+		FROM clients ORDER BY created_at ASC`)
 	if err != nil {
 		return err
 	}
-	tmp := m.filePath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	defer rows.Close()
+	for rows.Next() {
+		var c ClientToken
+		var enabledInt int
+		if err := rows.Scan(&c.ID, &c.Name, &c.Token, &enabledInt, &c.BytesUsed, &c.LastUsedAt, &c.CreatedAt); err != nil {
+			return err
+		}
+		c.Enabled = enabledInt != 0
+		d.Clients = append(d.Clients, c)
 	}
-	return os.Rename(tmp, m.filePath)
+	m.data = d
+	return rows.Err()
 }
 
 func (m *AuthManager) verifyPasswordLocked(password string) bool {
@@ -186,39 +238,49 @@ func (m *AuthManager) UpdateCredentials(currentPassword, newUsername, newPasswor
 		return "", errors.New("current password is incorrect")
 	}
 
-	u := strings.TrimSpace(newUsername)
-	if u != "" {
-		if len(u) < 3 {
+	u := m.data.Username
+	if trimmed := strings.TrimSpace(newUsername); trimmed != "" {
+		if len(trimmed) < 3 {
 			return "", errors.New("username must be at least 3 characters")
 		}
-		m.data.Username = u
+		u = trimmed
 	}
 
+	salt := m.data.PasswordSalt
+	hash := m.data.PasswordHash
 	if newPassword != "" {
 		if len(newPassword) < 6 {
 			return "", errors.New("new password must be at least 6 characters")
 		}
-		salt := randomHex(16)
-		m.data.PasswordSalt = salt
-		m.data.PasswordHash = hashPassword(newPassword, salt)
+		salt = randomHex(16)
+		hash = hashPassword(newPassword, salt)
 	}
 
-	m.data.UpdatedAt = time.Now().UnixMilli()
-	if err := m.saveLocked(); err != nil {
+	now := time.Now().UnixMilli()
+	if _, err := m.db.Exec(`
+		UPDATE admin_auth SET username = ?, password_salt = ?, password_hash = ?, updated_at = ?
+		WHERE id = 1`, u, salt, hash, now,
+	); err != nil {
 		return "", err
 	}
-	return m.data.Username, nil
+	m.data.Username = u
+	m.data.PasswordSalt = salt
+	m.data.PasswordHash = hash
+	m.data.UpdatedAt = now
+	return u, nil
 }
 
 func (m *AuthManager) RotateAPIKey() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.data.APIKey = randomHex(24)
-	m.data.UpdatedAt = time.Now().UnixMilli()
-	if err := m.saveLocked(); err != nil {
+	next := randomHex(24)
+	now := time.Now().UnixMilli()
+	if _, err := m.db.Exec(`UPDATE admin_auth SET api_key = ?, updated_at = ? WHERE id = 1`, next, now); err != nil {
 		return "", err
 	}
-	return m.data.APIKey, nil
+	m.data.APIKey = next
+	m.data.UpdatedAt = now
+	return next, nil
 }
 
 func (m *AuthManager) Me() (username, apiKey string) {
@@ -309,20 +371,23 @@ func (m *AuthManager) CreateClient(name string) (ClientToken, error) {
 	if len(trimmed) > 48 {
 		trimmed = trimmed[:48]
 	}
+	now := time.Now().UnixMilli()
 	c := ClientToken{
 		ID:        "cl_" + randomHex(6),
 		Name:      trimmed,
 		Token:     "mz_" + randomHex(20),
 		Enabled:   true,
-		CreatedAt: time.Now().UnixMilli(),
+		CreatedAt: now,
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.data.Clients = append(m.data.Clients, c)
-	m.data.UpdatedAt = time.Now().UnixMilli()
-	if err := m.saveLocked(); err != nil {
+	if _, err := m.db.Exec(`
+		INSERT INTO clients (id, name, token, enabled, bytes_used, last_used_at, created_at)
+		VALUES (?, ?, ?, 1, 0, 0, ?)`, c.ID, c.Name, c.Token, now,
+	); err != nil {
 		return ClientToken{}, err
 	}
+	m.data.Clients = append(m.data.Clients, c)
 	log.Printf("client created: %s (%s)", c.Name, c.ID)
 	return c, nil
 }
@@ -332,22 +397,24 @@ func (m *AuthManager) UpdateClient(id string, name *string, enabled *bool) (Clie
 	defer m.mu.Unlock()
 	for i := range m.data.Clients {
 		if m.data.Clients[i].ID == id {
+			nextName := m.data.Clients[i].Name
 			if name != nil {
-				trimmed := strings.TrimSpace(*name)
-				if trimmed != "" {
+				if trimmed := strings.TrimSpace(*name); trimmed != "" {
 					if len(trimmed) > 48 {
 						trimmed = trimmed[:48]
 					}
-					m.data.Clients[i].Name = trimmed
+					nextName = trimmed
 				}
 			}
+			nextEnabled := m.data.Clients[i].Enabled
 			if enabled != nil {
-				m.data.Clients[i].Enabled = *enabled
+				nextEnabled = *enabled
 			}
-			m.data.UpdatedAt = time.Now().UnixMilli()
-			if err := m.saveLocked(); err != nil {
+			if _, err := m.db.Exec(`UPDATE clients SET name = ?, enabled = ? WHERE id = ?`, nextName, boolToInt(nextEnabled), id); err != nil {
 				return ClientToken{}, err
 			}
+			m.data.Clients[i].Name = nextName
+			m.data.Clients[i].Enabled = nextEnabled
 			return m.data.Clients[i], nil
 		}
 	}
@@ -360,11 +427,10 @@ func (m *AuthManager) DeleteClient(id string) (bool, error) {
 	for i := range m.data.Clients {
 		if m.data.Clients[i].ID == id {
 			name := m.data.Clients[i].Name
-			m.data.Clients = append(m.data.Clients[:i], m.data.Clients[i+1:]...)
-			m.data.UpdatedAt = time.Now().UnixMilli()
-			if err := m.saveLocked(); err != nil {
+			if _, err := m.db.Exec(`DELETE FROM clients WHERE id = ?`, id); err != nil {
 				return false, err
 			}
+			m.data.Clients = append(m.data.Clients[:i], m.data.Clients[i+1:]...)
 			log.Printf("client deleted: %s (%s)", name, id)
 			return true, nil
 		}
@@ -375,30 +441,31 @@ func (m *AuthManager) DeleteClient(id string) (bool, error) {
 func (m *AuthManager) TouchClient(id string) {
 	now := time.Now().UnixMilli()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for i := range m.data.Clients {
 		if m.data.Clients[i].ID == id {
 			if now-m.data.Clients[i].LastUsedAt >= 30_000 {
 				m.data.Clients[i].LastUsedAt = now
-				_ = m.saveLocked()
+				_, _ = m.db.Exec(`UPDATE clients SET last_used_at = ? WHERE id = ?`, now, id)
 			}
 			break
 		}
 	}
-	m.mu.Unlock()
 }
 
 func (m *AuthManager) AddClientBytes(id string, n int64) {
 	if id == "" || n <= 0 {
 		return
 	}
+	now := time.Now().UnixMilli()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	for i := range m.data.Clients {
 		if m.data.Clients[i].ID == id {
 			m.data.Clients[i].BytesUsed += uint64(n)
-			m.data.Clients[i].LastUsedAt = time.Now().UnixMilli()
-			_ = m.saveLocked()
+			m.data.Clients[i].LastUsedAt = now
+			_, _ = m.db.Exec(`UPDATE clients SET bytes_used = ?, last_used_at = ? WHERE id = ?`, m.data.Clients[i].BytesUsed, now, id)
 			break
 		}
 	}
-	m.mu.Unlock()
 }
