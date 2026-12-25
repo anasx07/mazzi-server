@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const serverVersion = "0.5.0"
+const serverVersion = "0.6.0"
 
 type Server struct {
 	store      *Store
@@ -247,11 +247,23 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 	}
 	rawAlbum := strings.TrimSpace(r.FormValue("album"))
 	rawCover := strings.TrimSpace(r.FormValue("coverUrl"))
+	rawISRC := strings.TrimSpace(r.FormValue("isrc"))
 	rawID := strings.TrimSpace(r.FormValue("trackId"))
 	if rawID == "" {
 		rawID = fmt.Sprintf("up_%d", time.Now().UnixMilli())
 	}
 	safeID := sanitizeID(rawID)
+
+	// Canonical deduplication: reuse existing file if ISRC or normalized artist::title matches.
+	if existing, found := s.store.FindCanonical(safeID, rawISRC, rawArtist, rawTitle); found {
+		updated, err := s.store.AddAlias(existing.ID, safeID, rawISRC)
+		if err != nil {
+			updated = existing
+		}
+		w.Header().Set("X-Mazzi-Deduplicated", "true")
+		writeJSON(w, http.StatusOK, updated)
+		return
+	}
 
 	var durationMs uint64
 	if d := strings.TrimSpace(r.FormValue("durationMs")); d != "" {
@@ -277,17 +289,19 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	track := StoredTrack{
-		ID:         safeID,
-		Title:      rawTitle,
-		Artist:     rawArtist,
-		Album:      rawAlbum,
-		DurationMs: durationMs,
-		CoverURL:   rawCover,
-		FileName:   fileName,
-		Ext:        ext,
-		SizeBytes:  written,
-		UploadedAt: time.Now().UnixMilli(),
-		StreamURL:  "/api/stream/" + safeID,
+		ID:           safeID,
+		ISRC:         normalizeISRC(rawISRC),
+		CanonicalKey: canonicalTrackKey(rawArtist, rawTitle),
+		Title:        rawTitle,
+		Artist:       rawArtist,
+		Album:        rawAlbum,
+		DurationMs:   durationMs,
+		CoverURL:     rawCover,
+		FileName:     fileName,
+		Ext:          ext,
+		SizeBytes:    written,
+		UploadedAt:   time.Now().UnixMilli(),
+		StreamURL:    "/api/stream/" + safeID,
 	}
 	if err := s.store.PutTrack(track); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save track index: "+err.Error())
@@ -534,4 +548,22 @@ func (s *Server) handleGetLogs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {
 	s.logs.Clear()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleResolveTrack(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id := q.Get("id")
+	isrc := q.Get("isrc")
+	artist := q.Get("artist")
+	title := q.Get("title")
+	if t, found := s.store.FindCanonical(id, isrc, artist, title); found {
+		if id != "" && sanitizeID(id) != t.ID {
+			if updated, err := s.store.AddAlias(t.ID, id, isrc); err == nil {
+				t = updated
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"found": true, "track": t})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"found": false})
 }
