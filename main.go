@@ -106,6 +106,8 @@ func main() {
 	// Client + Admin media & sync endpoints (scoped mz_... tokens allowed).
 	mux.HandleFunc("GET /api/library", srv.requireAuth(srv.handleGetLibrary))
 	mux.HandleFunc("PUT /api/library", srv.requireAuth(srv.handleSaveLibrary))
+	mux.HandleFunc("GET /api/settings", srv.requireAuth(srv.handleGetSettings))
+	mux.HandleFunc("PUT /api/settings", srv.requireAdmin(srv.handleSaveSettings))
 	mux.HandleFunc("GET /api/tracks", srv.requireAuth(srv.handleListTracks))
 	mux.HandleFunc("GET /api/tracks/resolve", srv.requireAuth(srv.handleResolveTrack))
 	mux.HandleFunc("POST /api/tracks/upload", srv.requireAuth(srv.handleUploadTrack))

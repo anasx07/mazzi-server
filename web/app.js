@@ -39,6 +39,8 @@
   const restoreFile = document.getElementById("restoreFile");
   const cleanupBtn = document.getElementById("cleanupBtn");
   const cacheSummary = document.getElementById("cacheSummary");
+  const audioQualitySelect = document.getElementById("audioQualitySelect");
+  const saveQualityBtn = document.getElementById("saveQualityBtn");
 
   const uploadForm = document.getElementById("uploadForm");
   const uploadBtn = document.getElementById("uploadBtn");
@@ -285,7 +287,7 @@
     libSummary.textContent = `${list.length} of ${allTracks.length} tracks · ${formatBytes(list.reduce((s, t) => s + (t.sizeBytes || 0), 0))}`;
 
     if (list.length === 0) {
-      tracksTbody.innerHTML = `<tr><td colspan="6" class="empty">No matching tracks found.</td></tr>`;
+      tracksTbody.innerHTML = `<tr><td colspan="7" class="empty">No matching tracks found.</td></tr>`;
       return;
     }
 
@@ -301,6 +303,15 @@
 
       const tdAlbum = document.createElement("td");
       tdAlbum.textContent = t.album || "—";
+
+      const tdQuality = document.createElement("td");
+      const qRaw = (t.audioQuality || (t.ext === ".mp3" || t.ext === ".flac" || t.ext === ".wav" ? "max" : "high")).toLowerCase();
+      const qLabel = qRaw === "max" ? "Max" : qRaw === "medium" ? "Medium" : qRaw === "low" ? "Low" : "High";
+      const qClass = qRaw === "max" ? "badge-purple" : qRaw === "high" ? "badge-blue" : qRaw === "medium" ? "badge-green" : "badge-muted";
+      tdQuality.innerHTML = `<span class="${qClass}">${qLabel}</span>`;
+      if (t.bitrateKbps) {
+        tdQuality.title = `${t.bitrateKbps} kbps (${(t.ext || "").replace(".", "").toUpperCase()})`;
+      }
 
       const tdStatus = document.createElement("td");
       tdStatus.innerHTML = t.pinned
@@ -332,7 +343,7 @@
       wrap.append(playBtn, delBtn);
       tdAct.append(wrap);
 
-      tr.append(tdTrack, tdAlbum, tdStatus, tdPlayed, tdSize, tdAct);
+      tr.append(tdTrack, tdAlbum, tdQuality, tdStatus, tdPlayed, tdSize, tdAct);
       tracksTbody.appendChild(tr);
     }
   }
@@ -585,9 +596,36 @@
     logsOutput.scrollTop = logsOutput.scrollHeight;
   }
 
+  async function loadSettings() {
+    try {
+      const s = await apiFetch("/api/settings");
+      if (s && s.audioQuality && audioQualitySelect) {
+        audioQualitySelect.value = s.audioQuality;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  saveQualityBtn.onclick = async () => {
+    saveQualityBtn.disabled = true;
+    try {
+      const saved = await apiFetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audioQuality: audioQualitySelect.value }),
+      });
+      showToast(`Default quality saved: ${saved.audioQuality.toUpperCase()} (${saved.format.toUpperCase()} ${saved.bitrateKbps} kbps)`);
+    } catch (err) {
+      showToast(`Save failed: ${err.message}`);
+    } finally {
+      saveQualityBtn.disabled = false;
+    }
+  };
+
   async function refreshAll() {
     if (!authenticated) return;
-    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs(), loadClients(), loadLogs()]);
+    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs(), loadClients(), loadLogs(), loadSettings()]);
   }
 
   // Events

@@ -455,6 +455,15 @@ body {
   border-radius: 999px;
 }
 
+.badge-purple {
+  background: rgba(167, 139, 250, 0.16);
+  color: var(--purple);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .badge-muted {
   background: var(--surface-2);
   color: var(--muted);

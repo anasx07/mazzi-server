@@ -202,6 +202,7 @@
                     <tr>
                       <th>Track</th>
                       <th>Album</th>
+                      <th>Quality</th>
                       <th>Status</th>
                       <th>Last Played</th>
                       <th>Size</th>
@@ -209,7 +210,7 @@
                     </tr>
                   </thead>
                   <tbody id="tracksTbody">
-                    <tr><td colspan="6" class="empty">No tracks stored yet.</td></tr>
+                    <tr><td colspan="7" class="empty">No tracks stored yet.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -234,7 +235,7 @@
 
               <div class="panel-card">
                 <h2>Server Download Queue</h2>
-                <p class="muted">Queue a query or URL for server-side <code>yt-dlp</code> + <code>FFmpeg</code> (MP3 320 kbps).</p>
+                <p class="muted">Queue a query or URL for server-side <code>yt-dlp</code> + <code>FFmpeg</code> (uses preset from Panel Settings).</p>
                 <form id="downloadForm" class="form">
                   <input id="dlQuery" type="text" placeholder="Artist - Song title or URL" required />
                   <div class="row-2">
@@ -389,6 +390,23 @@
                 <button id="cleanupBtn" type="button" class="btn btn-ghost">Run Cache Cleanup Now</button>
               </div>
             </div>
+
+            <div class="panel-card">
+              <h2>Default Audio Quality</h2>
+              <p class="muted">Used by server-side downloads and synced to Mazzi Desktop when ingesting new tracks. Existing stored files are unaffected.</p>
+              <div class="row-2" style="align-items: end;">
+                <div class="field">
+                  <label for="audioQualitySelect">Quality Preset</label>
+                  <select id="audioQualitySelect">
+                    <option value="high">High — M4A (AAC 160 kbps) · Default</option>
+                    <option value="max">Max — MP3 (320 kbps)</option>
+                    <option value="medium">Medium — M4A (AAC 128 kbps)</option>
+                    <option value="low">Low — M4A (AAC 96 kbps)</option>
+                  </select>
+                </div>
+                <button id="saveQualityBtn" type="button" class="btn btn-accent">Save Quality</button>
+              </div>
+            </div>
           </section>
 
           <!-- VIEW: API DOCS -->
@@ -406,6 +424,8 @@
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/auth/login</td><td>Public</td><td>Sign in with username/password</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/library</td><td>Client / Admin</td><td>Fetch synced LibraryState JSON</td></tr>
                     <tr><td><span class="method put">PUT</span></td><td class="mono">/api/library</td><td>Client / Admin</td><td>Save LibraryState JSON atomically</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/settings</td><td>Client / Admin</td><td>Read default audio quality preset</td></tr>
+                    <tr><td><span class="method put">PUT</span></td><td class="mono">/api/settings</td><td>Admin</td><td>Update default audio quality preset</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Client / Admin</td><td>List stored audio tracks with pinned flag</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks/resolve</td><td>Client / Admin</td><td>Resolve canonical track by ID, alias, ISRC, or artist/title</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Client / Admin</td><td>Multipart upload (auto-deduplicates by ISRC/artist+title)</td></tr>
