@@ -92,33 +92,35 @@ func main() {
 	mux.HandleFunc("POST /api/auth/login", srv.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", srv.handleLogout)
 
-	// Protected auth management endpoints.
-	mux.HandleFunc("GET /api/auth/me", srv.requireAuth(srv.handleMe))
-	mux.HandleFunc("PUT /api/auth/credentials", srv.requireAuth(srv.handleUpdateCredentials))
-	mux.HandleFunc("POST /api/auth/rotate-api-key", srv.requireAuth(srv.handleRotateAPIKey))
+	// Admin-only auth management endpoints (Master API Key or Admin session cookie).
+	mux.HandleFunc("GET /api/auth/me", srv.requireAdmin(srv.handleMe))
+	mux.HandleFunc("PUT /api/auth/credentials", srv.requireAdmin(srv.handleUpdateCredentials))
+	mux.HandleFunc("POST /api/auth/rotate-api-key", srv.requireAdmin(srv.handleRotateAPIKey))
 
-	// Protected API endpoints.
+	// Client + Admin media & sync endpoints (scoped mz_... tokens allowed).
 	mux.HandleFunc("GET /api/library", srv.requireAuth(srv.handleGetLibrary))
 	mux.HandleFunc("PUT /api/library", srv.requireAuth(srv.handleSaveLibrary))
 	mux.HandleFunc("GET /api/tracks", srv.requireAuth(srv.handleListTracks))
 	mux.HandleFunc("GET /api/tracks/resolve", srv.requireAuth(srv.handleResolveTrack))
 	mux.HandleFunc("POST /api/tracks/upload", srv.requireAuth(srv.handleUploadTrack))
 	mux.HandleFunc("GET /api/stream/{id}", srv.requireAuth(srv.handleStreamTrack))
-	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAuth(srv.handleDeleteTrack))
-	mux.HandleFunc("POST /api/download", srv.requireAuth(srv.handleEnqueueDownload))
-	mux.HandleFunc("GET /api/downloads", srv.requireAuth(srv.handleListDownloads))
-	mux.HandleFunc("POST /api/cache/cleanup", srv.requireAuth(srv.handleCacheCleanup))
-	mux.HandleFunc("GET /api/update/check", srv.requireAuth(srv.handleCheckUpdate))
-	mux.HandleFunc("POST /api/update/apply", srv.requireAuth(srv.handleApplyUpdate))
-	mux.HandleFunc("GET /api/metrics", srv.requireAuth(srv.handleMetrics))
-	mux.HandleFunc("GET /api/backup", srv.requireAuth(srv.handleBackup))
-	mux.HandleFunc("POST /api/backup/restore", srv.requireAuth(srv.handleRestoreBackup))
-	mux.HandleFunc("GET /api/clients", srv.requireAuth(srv.handleListClients))
-	mux.HandleFunc("POST /api/clients", srv.requireAuth(srv.handleCreateClient))
-	mux.HandleFunc("PATCH /api/clients/{id}", srv.requireAuth(srv.handleUpdateClient))
-	mux.HandleFunc("DELETE /api/clients/{id}", srv.requireAuth(srv.handleDeleteClient))
-	mux.HandleFunc("GET /api/logs", srv.requireAuth(srv.handleGetLogs))
-	mux.HandleFunc("DELETE /api/logs", srv.requireAuth(srv.handleClearLogs))
+
+	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
+	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))
+	mux.HandleFunc("POST /api/download", srv.requireAdmin(srv.handleEnqueueDownload))
+	mux.HandleFunc("GET /api/downloads", srv.requireAdmin(srv.handleListDownloads))
+	mux.HandleFunc("POST /api/cache/cleanup", srv.requireAdmin(srv.handleCacheCleanup))
+	mux.HandleFunc("GET /api/update/check", srv.requireAdmin(srv.handleCheckUpdate))
+	mux.HandleFunc("POST /api/update/apply", srv.requireAdmin(srv.handleApplyUpdate))
+	mux.HandleFunc("GET /api/metrics", srv.requireAdmin(srv.handleMetrics))
+	mux.HandleFunc("GET /api/backup", srv.requireAdmin(srv.handleBackup))
+	mux.HandleFunc("POST /api/backup/restore", srv.requireAdmin(srv.handleRestoreBackup))
+	mux.HandleFunc("GET /api/clients", srv.requireAdmin(srv.handleListClients))
+	mux.HandleFunc("POST /api/clients", srv.requireAdmin(srv.handleCreateClient))
+	mux.HandleFunc("PATCH /api/clients/{id}", srv.requireAdmin(srv.handleUpdateClient))
+	mux.HandleFunc("DELETE /api/clients/{id}", srv.requireAdmin(srv.handleDeleteClient))
+	mux.HandleFunc("GET /api/logs", srv.requireAdmin(srv.handleGetLogs))
+	mux.HandleFunc("DELETE /api/logs", srv.requireAdmin(srv.handleClearLogs))
 
 	// Embedded Web UI served from the same binary & port.
 	webFS, err := fs.Sub(embeddedWeb, "web")

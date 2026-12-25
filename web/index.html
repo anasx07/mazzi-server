@@ -404,24 +404,24 @@
                   <tbody>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/health</td><td>Public</td><td>Server version, tools, storage &amp; cache policy</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/auth/login</td><td>Public</td><td>Sign in with username/password</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Yes</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/library</td><td>Yes</td><td>Fetch synced LibraryState JSON</td></tr>
-                    <tr><td><span class="method put">PUT</span></td><td class="mono">/api/library</td><td>Yes</td><td>Save LibraryState JSON atomically</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Yes</td><td>List stored audio tracks with pinned flag</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks/resolve</td><td>Yes</td><td>Resolve canonical track by ID, alias, ISRC, or artist/title</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Yes</td><td>Multipart upload (auto-deduplicates by ISRC/artist+title)</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Yes</td><td>HTTP Range (206) audio stream</td></tr>
-                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Yes</td><td>Delete stored audio file</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Yes</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup</td><td>Yes</td><td>Download library &amp; index JSON backup</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/update/check</td><td>Yes</td><td>Check GitHub Releases for newer version</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/update/apply</td><td>Yes</td><td>Download, verify SHA-256, swap binary &amp; restart</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients</td><td>Yes</td><td>List device clients with traffic &amp; status</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients</td><td>Yes</td><td>Create new device client token</td></tr>
-                    <tr><td><span class="method put">PATCH</span></td><td class="mono">/api/clients/{id}</td><td>Yes</td><td>Enable/disable or rename device client</td></tr>
-                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/clients/{id}</td><td>Yes</td><td>Delete device client token</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/logs</td><td>Yes</td><td>Fetch recent server log entries</td></tr>
-                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/logs</td><td>Yes</td><td>Clear in-memory log buffer</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/library</td><td>Client / Admin</td><td>Fetch synced LibraryState JSON</td></tr>
+                    <tr><td><span class="method put">PUT</span></td><td class="mono">/api/library</td><td>Client / Admin</td><td>Save LibraryState JSON atomically</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Client / Admin</td><td>List stored audio tracks with pinned flag</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks/resolve</td><td>Client / Admin</td><td>Resolve canonical track by ID, alias, ISRC, or artist/title</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Client / Admin</td><td>Multipart upload (auto-deduplicates by ISRC/artist+title)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Client / Admin</td><td>HTTP Range (206) audio stream</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup</td><td>Admin</td><td>Download library &amp; index JSON backup</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/update/check</td><td>Admin</td><td>Check GitHub Releases for newer version</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/update/apply</td><td>Admin</td><td>Download, verify SHA-256, swap binary &amp; restart</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients</td><td>Admin</td><td>List device clients with traffic &amp; status</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients</td><td>Admin</td><td>Create new device client token</td></tr>
+                    <tr><td><span class="method put">PATCH</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Enable/disable or rename device client</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Delete device client token</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/logs</td><td>Admin</td><td>Fetch recent server log entries</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/logs</td><td>Admin</td><td>Clear in-memory log buffer</td></tr>
                   </tbody>
                 </table>
               </div>
