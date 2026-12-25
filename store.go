@@ -1,8 +1,10 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +19,35 @@ var (
 	parensRe   = regexp.MustCompile(`[\(\[\{][^\)\]\}]*[\)\]\}]`)
 	nonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
 )
+
+func sanitizeID(raw string) string {
+	s := safeIDRe.ReplaceAllString(strings.TrimSpace(raw), "_")
+	s = strings.Trim(s, "_-")
+	if s == "" {
+		return fmt.Sprintf("track_%d", time.Now().UnixNano())
+	}
+	if len(s) > 96 {
+		s = s[:96]
+	}
+	return s
+}
+
+func sanitizeFilename(raw string) string {
+	replacer := strings.NewReplacer(
+		"<", " ", ">", " ", ":", " ", "\"", " ",
+		"/", " ", "\\", " ", "|", " ", "?", " ", "*", " ",
+	)
+	out := replacer.Replace(strings.TrimSpace(raw))
+	out = strings.Join(strings.Fields(out), " ")
+	out = strings.Trim(out, ". ")
+	if out == "" {
+		return "track"
+	}
+	if len(out) > 120 {
+		out = out[:120]
+	}
+	return out
+}
 
 func normalizeISRC(raw string) string {
 	s := strings.ToUpper(strings.TrimSpace(raw))
@@ -49,57 +80,26 @@ func canonicalTrackKey(artist, title string) string {
 	return a + "::" + t
 }
 
-func sanitizeID(raw string) string {
-	s := safeIDRe.ReplaceAllString(strings.TrimSpace(raw), "_")
-	s = strings.Trim(s, "_-")
-	if s == "" {
-		return fmt.Sprintf("track_%d", time.Now().UnixNano())
-	}
-	if len(s) > 96 {
-		s = s[:96]
-	}
-	return s
-}
-
-func sanitizeFilename(raw string) string {
-	replacer := strings.NewReplacer(
-		"<", " ", ">", " ", ":", " ", "\"", " ",
-		"/", " ", "\\", " ", "|", " ", "?", " ", "*", " ",
-	)
-	out := replacer.Replace(strings.TrimSpace(raw))
-	out = strings.Join(strings.Fields(out), " ")
-	out = strings.Trim(out, ". ")
-	if out == "" {
-		return "track"
-	}
-	if len(out) > 120 {
-		out = out[:120]
-	}
-	return out
-}
-
-// Store handles JSON persistence and local audio file storage.
+// Store handles SQLite persistence (with in-memory index mirror) and local audio file storage.
 type Store struct {
-	mu          sync.RWMutex
-	dataDir     string
-	tracksDir   string
-	libraryFile string
-	indexFile   string
-	library     LibraryState
-	index       map[string]StoredTrack
+	mu        sync.RWMutex
+	db        *sql.DB
+	dataDir   string
+	tracksDir string
+	library   LibraryState
+	index     map[string]StoredTrack
 }
 
-func NewStore(dataDir string) (*Store, error) {
+func NewStore(dataDir string, db *sql.DB) (*Store, error) {
 	tracksDir := filepath.Join(dataDir, "tracks")
 	if err := os.MkdirAll(tracksDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create tracks dir: %w", err)
 	}
 
 	s := &Store{
-		dataDir:     dataDir,
-		tracksDir:   tracksDir,
-		libraryFile: filepath.Join(dataDir, "library.json"),
-		indexFile:   filepath.Join(dataDir, "tracks_index.json"),
+		db:        db,
+		dataDir:   dataDir,
+		tracksDir: tracksDir,
 		library: LibraryState{
 			Playlists:   []PlaylistMetadata{},
 			SavedTracks: []TrackMetadata{},
@@ -107,16 +107,96 @@ func NewStore(dataDir string) (*Store, error) {
 		index: make(map[string]StoredTrack),
 	}
 
+	if err := s.migrateLegacyJSON(); err != nil {
+		return nil, err
+	}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
+// migrateLegacyJSON imports existing library.json and tracks_index.json once if SQLite is empty.
+func (s *Store) migrateLegacyJSON() error {
+	var libCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM library_kv WHERE key = 'default'`).Scan(&libCount)
+	if libCount == 0 {
+		libPath := filepath.Join(s.dataDir, "library.json")
+		if raw, err := os.ReadFile(libPath); err == nil {
+			var lib LibraryState
+			if err := json.Unmarshal(raw, &lib); err == nil {
+				if lib.Playlists == nil {
+					lib.Playlists = []PlaylistMetadata{}
+				}
+				if lib.SavedTracks == nil {
+					lib.SavedTracks = []TrackMetadata{}
+				}
+				norm, _ := json.Marshal(lib)
+				if _, err := s.db.Exec(
+					`INSERT OR IGNORE INTO library_kv (key, value_json, updated_at) VALUES ('default', ?, ?)`,
+					string(norm), time.Now().UnixMilli(),
+				); err == nil {
+					log.Printf("sqlite migration: imported library.json (%d playlists, %d liked tracks)", len(lib.Playlists), len(lib.SavedTracks))
+				}
+			}
+		}
+	}
+
+	var trackCount int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM tracks`).Scan(&trackCount)
+	if trackCount == 0 {
+		idxPath := filepath.Join(s.dataDir, "tracks_index.json")
+		if raw, err := os.ReadFile(idxPath); err == nil {
+			var idx map[string]StoredTrack
+			if err := json.Unmarshal(raw, &idx); err == nil && len(idx) > 0 {
+				tx, err := s.db.Begin()
+				if err != nil {
+					return err
+				}
+				migrated := 0
+				for _, t := range idx {
+					t.ID = sanitizeID(t.ID)
+					t.ISRC = normalizeISRC(t.ISRC)
+					if t.CanonicalKey == "" {
+						t.CanonicalKey = canonicalTrackKey(t.Artist, t.Title)
+					}
+					t.StreamURL = "/api/stream/" + t.ID
+					_, err := tx.Exec(`
+						INSERT OR REPLACE INTO tracks
+						(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, size_bytes, uploaded_at, last_played_at, stream_url)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						t.ID, t.ISRC, t.CanonicalKey, t.Title, t.Artist, t.Album,
+						t.DurationMs, t.CoverURL, t.FileName, t.Ext, t.SizeBytes,
+						t.UploadedAt, t.LastPlayedAt, t.StreamURL,
+					)
+					if err != nil {
+						_ = tx.Rollback()
+						return err
+					}
+					for _, a := range t.Aliases {
+						safeAlias := sanitizeID(a)
+						if safeAlias != "" && safeAlias != t.ID {
+							_, _ = tx.Exec(`INSERT OR IGNORE INTO track_aliases (alias_id, track_id) VALUES (?, ?)`, safeAlias, t.ID)
+						}
+					}
+					migrated++
+				}
+				if err := tx.Commit(); err != nil {
+					return err
+				}
+				log.Printf("sqlite migration: imported tracks_index.json (%d tracks)", migrated)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) load() error {
-	if raw, err := os.ReadFile(s.libraryFile); err == nil {
+	var libJSON string
+	err := s.db.QueryRow(`SELECT value_json FROM library_kv WHERE key = 'default'`).Scan(&libJSON)
+	if err == nil && libJSON != "" {
 		var lib LibraryState
-		if err := json.Unmarshal(raw, &lib); err == nil {
+		if err := json.Unmarshal([]byte(libJSON), &lib); err == nil {
 			if lib.Playlists == nil {
 				lib.Playlists = []PlaylistMetadata{}
 			}
@@ -127,57 +207,59 @@ func (s *Store) load() error {
 		}
 	}
 
-	if raw, err := os.ReadFile(s.indexFile); err == nil {
-		var idx map[string]StoredTrack
-		if err := json.Unmarshal(raw, &idx); err == nil && idx != nil {
-			s.index = idx
+	rows, err := s.db.Query(`
+		SELECT id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, size_bytes, uploaded_at, last_played_at, stream_url
+		FROM tracks`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var t StoredTrack
+		if err := rows.Scan(
+			&t.ID, &t.ISRC, &t.CanonicalKey, &t.Title, &t.Artist, &t.Album,
+			&t.DurationMs, &t.CoverURL, &t.FileName, &t.Ext, &t.SizeBytes,
+			&t.UploadedAt, &t.LastPlayedAt, &t.StreamURL,
+		); err != nil {
+			return err
+		}
+		s.index[t.ID] = t
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	aliasRows, err := s.db.Query(`SELECT alias_id, track_id FROM track_aliases`)
+	if err == nil {
+		defer aliasRows.Close()
+		for aliasRows.Next() {
+			var aliasID, trackID string
+			if err := aliasRows.Scan(&aliasID, &trackID); err == nil {
+				if t, ok := s.index[trackID]; ok {
+					t.Aliases = append(t.Aliases, aliasID)
+					s.index[trackID] = t
+				}
+			}
 		}
 	}
 
 	// Clean up stale index entries whose files were removed manually.
-	changed := false
 	for id, t := range s.index {
 		full := filepath.Join(s.tracksDir, t.FileName)
 		info, err := os.Stat(full)
 		if err != nil {
 			delete(s.index, id)
-			changed = true
+			_, _ = s.db.Exec(`DELETE FROM tracks WHERE id = ?`, id)
 			continue
 		}
 		if t.SizeBytes != info.Size() {
 			t.SizeBytes = info.Size()
 			s.index[id] = t
-			changed = true
+			_, _ = s.db.Exec(`UPDATE tracks SET size_bytes = ? WHERE id = ?`, t.SizeBytes, id)
 		}
 	}
-	if changed {
-		_ = s.saveIndexLocked()
-	}
 	return nil
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func (s *Store) saveLibraryLocked() error {
-	raw, err := json.MarshalIndent(s.library, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(s.libraryFile, raw)
-}
-
-func (s *Store) saveIndexLocked() error {
-	raw, err := json.MarshalIndent(s.index, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(s.indexFile, raw)
 }
 
 func (s *Store) GetLibrary() LibraryState {
@@ -195,8 +277,20 @@ func (s *Store) SaveLibrary(lib LibraryState) error {
 	if lib.SavedTracks == nil {
 		lib.SavedTracks = []TrackMetadata{}
 	}
+	raw, err := json.Marshal(lib)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`
+		INSERT INTO library_kv (key, value_json, updated_at)
+		VALUES ('default', ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		string(raw), time.Now().UnixMilli(),
+	); err != nil {
+		return err
+	}
 	s.library = lib
-	return s.saveLibraryLocked()
+	return nil
 }
 
 func (s *Store) ListTracks() []StoredTrack {
@@ -219,7 +313,6 @@ func (s *Store) GetTrack(id string) (StoredTrack, string, bool) {
 	if t, ok := s.index[safeID]; ok {
 		return t, filepath.Join(s.tracksDir, t.FileName), true
 	}
-	// Resolve alternate provider IDs registered as aliases.
 	for _, t := range s.index {
 		for _, a := range t.Aliases {
 			if a == safeID {
@@ -275,7 +368,7 @@ func (s *Store) FindCanonical(id, isrc, artist, title string) (StoredTrack, bool
 	return StoredTrack{}, false
 }
 
-// AddAlias registers an alternate provider ID (e.g. itunes/spotify ID) pointing to an existing track.
+// AddAlias registers an alternate provider ID pointing to an existing track.
 func (s *Store) AddAlias(existingID, aliasID, isrc string) (StoredTrack, error) {
 	safeExisting := sanitizeID(existingID)
 	safeAlias := sanitizeID(aliasID)
@@ -287,14 +380,13 @@ func (s *Store) AddAlias(existingID, aliasID, isrc string) (StoredTrack, error) 
 	if !ok {
 		return StoredTrack{}, fmt.Errorf("track %s not found", safeExisting)
 	}
-	changed := false
 	if t.ISRC == "" && normISRC != "" {
 		t.ISRC = normISRC
-		changed = true
+		_, _ = s.db.Exec(`UPDATE tracks SET isrc = ? WHERE id = ?`, t.ISRC, safeExisting)
 	}
 	if t.CanonicalKey == "" {
 		t.CanonicalKey = canonicalTrackKey(t.Artist, t.Title)
-		changed = true
+		_, _ = s.db.Exec(`UPDATE tracks SET canonical_key = ? WHERE id = ?`, t.CanonicalKey, safeExisting)
 	}
 	if safeAlias != "" && safeAlias != safeExisting {
 		exists := false
@@ -305,16 +397,13 @@ func (s *Store) AddAlias(existingID, aliasID, isrc string) (StoredTrack, error) 
 			}
 		}
 		if !exists {
+			if _, err := s.db.Exec(`INSERT OR IGNORE INTO track_aliases (alias_id, track_id) VALUES (?, ?)`, safeAlias, safeExisting); err != nil {
+				return t, err
+			}
 			t.Aliases = append(t.Aliases, safeAlias)
-			changed = true
 		}
 	}
-	if changed {
-		s.index[safeExisting] = t
-		if err := s.saveIndexLocked(); err != nil {
-			return t, err
-		}
-	}
+	s.index[safeExisting] = t
 	return t, nil
 }
 
@@ -330,34 +419,72 @@ func (s *Store) PutTrack(t StoredTrack) error {
 	if t.LastPlayedAt == 0 {
 		t.LastPlayedAt = time.Now().UnixMilli()
 	}
+
+	_, err := s.db.Exec(`
+		INSERT INTO tracks
+		(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, size_bytes, uploaded_at, last_played_at, stream_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			isrc = excluded.isrc,
+			canonical_key = excluded.canonical_key,
+			title = excluded.title,
+			artist = excluded.artist,
+			album = excluded.album,
+			duration_ms = excluded.duration_ms,
+			cover_url = excluded.cover_url,
+			file_name = excluded.file_name,
+			ext = excluded.ext,
+			size_bytes = excluded.size_bytes,
+			uploaded_at = excluded.uploaded_at,
+			last_played_at = excluded.last_played_at,
+			stream_url = excluded.stream_url`,
+		t.ID, t.ISRC, t.CanonicalKey, t.Title, t.Artist, t.Album,
+		t.DurationMs, t.CoverURL, t.FileName, t.Ext, t.SizeBytes,
+		t.UploadedAt, t.LastPlayedAt, t.StreamURL,
+	)
+	if err != nil {
+		return err
+	}
 	s.index[t.ID] = t
-	return s.saveIndexLocked()
+	return nil
 }
 
-// TouchTrack updates lastPlayedAt when a track is streamed (debounced to 60s
-// so HTTP Range seek requests don't cause excessive disk writes).
+// TouchTrack updates lastPlayedAt and increments play_count when a track is streamed (debounced 60s).
 func (s *Store) TouchTrack(id string) {
 	safeID := sanitizeID(id)
 	now := time.Now().UnixMilli()
 	s.mu.Lock()
-	t, ok := s.index[safeID]
+	defer s.mu.Unlock()
+
+	targetID := safeID
+	t, ok := s.index[targetID]
 	if !ok {
-		s.mu.Unlock()
+		for k, candidate := range s.index {
+			for _, a := range candidate.Aliases {
+				if a == safeID {
+					targetID = k
+					t = candidate
+					ok = true
+					break
+				}
+			}
+			if ok {
+				break
+			}
+		}
+	}
+	if !ok {
 		return
 	}
 	if now-t.LastPlayedAt < 60_000 {
-		s.mu.Unlock()
 		return
 	}
 	t.LastPlayedAt = now
-	s.index[safeID] = t
-	_ = s.saveIndexLocked()
-	s.mu.Unlock()
+	s.index[targetID] = t
+	_, _ = s.db.Exec(`UPDATE tracks SET last_played_at = ?, play_count = play_count + 1 WHERE id = ?`, now, targetID)
 }
 
-// CleanupCache evicts unpinned tracks that exceed maxAgeDays (TTL) and/or
-// maxCacheGB (LRU by lastPlayedAt). Tracks present in library.savedTracks
-// or any playlist are always protected.
+// CleanupCache evicts unpinned tracks exceeding maxAgeDays (TTL) and/or maxCacheGB (LRU).
 func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -398,14 +525,11 @@ func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 		candidates = append(candidates, candidate{id: id, track: t, lastAt: lastAt})
 	}
 
-	// Oldest played first (LRU).
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].lastAt < candidates[j].lastAt
 	})
 
 	res := CleanupResult{PinnedCount: len(pinned)}
-	dirty := false
-
 	for _, c := range candidates {
 		overAge := maxAgeDays > 0 && (now-c.lastAt) > maxAgeMs
 		overQuota := maxCacheGB > 0 && totalBytes > maxBytes
@@ -418,15 +542,12 @@ func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 			continue
 		}
 		delete(s.index, c.id)
+		_, _ = s.db.Exec(`DELETE FROM tracks WHERE id = ?`, c.id)
 		totalBytes -= c.track.SizeBytes
 		res.RemovedCount++
 		res.FreedBytes += c.track.SizeBytes
-		dirty = true
 	}
 
-	if dirty {
-		_ = s.saveIndexLocked()
-	}
 	if totalBytes < 0 {
 		totalBytes = 0
 	}
@@ -447,7 +568,7 @@ func (s *Store) DeleteTrack(id string) (bool, error) {
 		return false, err
 	}
 	delete(s.index, safeID)
-	if err := s.saveIndexLocked(); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM tracks WHERE id = ?`, safeID); err != nil {
 		return true, err
 	}
 	return true, nil

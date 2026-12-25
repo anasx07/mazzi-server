@@ -13,6 +13,9 @@ auth.json
 # Runtime data and downloaded media
 data/
 tracks/
+*.db
+*.db-wal
+*.db-shm
 *.mp3
 *.m4a
 *.flac
