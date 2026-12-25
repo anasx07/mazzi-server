@@ -181,6 +181,7 @@ func (s *Server) handleRotateAPIKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	tools := DetectTools()
 	tracks, playlists, bytes := s.store.Stats()
+	settings := s.store.GetSettings()
 	writeJSON(w, http.StatusOK, HealthResponse{
 		Status:          "ok",
 		Version:         serverVersion,
@@ -196,7 +197,29 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		QueuedJobs:      s.downloader.QueuedCount(),
 		MaxCacheGB:      s.maxCacheGB,
 		MaxAgeDays:      s.maxAgeDays,
+		AudioQuality:    settings.AudioQuality,
 	})
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.GetSettings())
+}
+
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	var req struct {
+		AudioQuality string `json:"audioQuality"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	saved, err := s.store.SaveSettings(req.AudioQuality)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }
 
 func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
@@ -305,6 +328,36 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rawQuality := strings.ToLower(strings.TrimSpace(r.FormValue("audioQuality")))
+	var bitrateKbps int
+	if b := strings.TrimSpace(r.FormValue("bitrateKbps")); b != "" {
+		if parsed, err := strconv.Atoi(b); err == nil && parsed > 0 {
+			bitrateKbps = parsed
+		}
+	}
+	if rawQuality == "" {
+		switch ext {
+		case ".flac", ".wav":
+			rawQuality = "max"
+		case ".mp3":
+			rawQuality = "max"
+			if bitrateKbps == 0 {
+				bitrateKbps = 320
+			}
+		case ".m4a", ".aac", ".opus", ".ogg":
+			rawQuality = "high"
+			if bitrateKbps == 0 {
+				bitrateKbps = 160
+			}
+		}
+	} else {
+		preset := ResolveAudioPreset(rawQuality)
+		rawQuality = preset.ID
+		if bitrateKbps == 0 {
+			bitrateKbps = preset.BitrateKbps
+		}
+	}
+
 	track := StoredTrack{
 		ID:           safeID,
 		ISRC:         normalizeISRC(rawISRC),
@@ -316,6 +369,8 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		CoverURL:     rawCover,
 		FileName:     fileName,
 		Ext:          ext,
+		AudioQuality: rawQuality,
+		BitrateKbps:  bitrateKbps,
 		SizeBytes:    written,
 		UploadedAt:   time.Now().UnixMilli(),
 		StreamURL:    "/api/stream/" + safeID,

@@ -208,7 +208,7 @@ func (s *Store) load() error {
 	}
 
 	rows, err := s.db.Query(`
-		SELECT id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, size_bytes, uploaded_at, last_played_at, stream_url
+		SELECT id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, last_played_at, stream_url
 		FROM tracks`)
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ func (s *Store) load() error {
 		var t StoredTrack
 		if err := rows.Scan(
 			&t.ID, &t.ISRC, &t.CanonicalKey, &t.Title, &t.Artist, &t.Album,
-			&t.DurationMs, &t.CoverURL, &t.FileName, &t.Ext, &t.SizeBytes,
+			&t.DurationMs, &t.CoverURL, &t.FileName, &t.Ext, &t.AudioQuality, &t.BitrateKbps, &t.SizeBytes,
 			&t.UploadedAt, &t.LastPlayedAt, &t.StreamURL,
 		); err != nil {
 			return err
@@ -422,8 +422,8 @@ func (s *Store) PutTrack(t StoredTrack) error {
 
 	_, err := s.db.Exec(`
 		INSERT INTO tracks
-		(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, size_bytes, uploaded_at, last_played_at, stream_url)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, last_played_at, stream_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			isrc = excluded.isrc,
 			canonical_key = excluded.canonical_key,
@@ -434,12 +434,14 @@ func (s *Store) PutTrack(t StoredTrack) error {
 			cover_url = excluded.cover_url,
 			file_name = excluded.file_name,
 			ext = excluded.ext,
+			audio_quality = excluded.audio_quality,
+			bitrate_kbps = excluded.bitrate_kbps,
 			size_bytes = excluded.size_bytes,
 			uploaded_at = excluded.uploaded_at,
 			last_played_at = excluded.last_played_at,
 			stream_url = excluded.stream_url`,
 		t.ID, t.ISRC, t.CanonicalKey, t.Title, t.Artist, t.Album,
-		t.DurationMs, t.CoverURL, t.FileName, t.Ext, t.SizeBytes,
+		t.DurationMs, t.CoverURL, t.FileName, t.Ext, t.AudioQuality, t.BitrateKbps, t.SizeBytes,
 		t.UploadedAt, t.LastPlayedAt, t.StreamURL,
 	)
 	if err != nil {
@@ -602,4 +604,33 @@ func (s *Store) Stats() (trackCount int, playlistCount int, storageBytes int64) 
 		storageBytes += t.SizeBytes
 	}
 	return
+}
+
+func (s *Store) GetSettings() ServerSettings {
+	var raw string
+	_ = s.db.QueryRow(`SELECT value FROM settings_kv WHERE key = 'audio_quality'`).Scan(&raw)
+	preset := ResolveAudioPreset(raw)
+	return ServerSettings{
+		AudioQuality: preset.ID,
+		Format:       preset.Format,
+		BitrateKbps:  preset.BitrateKbps,
+	}
+}
+
+func (s *Store) SaveSettings(quality string) (ServerSettings, error) {
+	preset := ResolveAudioPreset(quality)
+	_, err := s.db.Exec(`
+		INSERT INTO settings_kv (key, value, updated_at)
+		VALUES ('audio_quality', ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		preset.ID, time.Now().UnixMilli(),
+	)
+	if err != nil {
+		return ServerSettings{}, err
+	}
+	return ServerSettings{
+		AudioQuality: preset.ID,
+		Format:       preset.Format,
+		BitrateKbps:  preset.BitrateKbps,
+	}, nil
 }

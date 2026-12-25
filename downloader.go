@@ -219,8 +219,11 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 	if strings.Trim(baseLabel, "- ") == "" {
 		baseLabel = job.Query
 	}
+	settings := m.store.GetSettings()
+	preset := ResolveAudioPreset(settings.AudioQuality)
+	ext := "." + preset.Format
 	stem := fmt.Sprintf("%s [%s]", sanitizeFilename(baseLabel), job.TrackID)
-	finalName := stem + ".mp3"
+	finalName := stem + ext
 	finalPath := filepath.Join(m.store.TracksDir(), finalName)
 	outTemplate := filepath.Join(m.store.TracksDir(), stem+".%(ext)s")
 
@@ -236,13 +239,18 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 	job.Message = "Searching audio source..."
 	m.setJob(job)
 
+	audioQualityArg := fmt.Sprintf("%dK", preset.BitrateKbps)
+	if preset.Format == "mp3" && preset.BitrateKbps >= 320 {
+		audioQualityArg = "0"
+	}
+
 	args := append([]string{}, tools.YtDlpPrefixArgs...)
 	args = append(args,
 		searchTarget,
 		"--no-playlist",
 		"--extract-audio",
-		"--audio-format", "mp3",
-		"--audio-quality", "0",
+		"--audio-format", preset.Format,
+		"--audio-quality", audioQualityArg,
 		"--embed-metadata",
 		"--embed-thumbnail",
 		"--convert-thumbnails", "jpg",
@@ -292,7 +300,7 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 			} else if strings.Contains(line, "[ExtractAudio]") || strings.Contains(line, "[Metadata]") || strings.Contains(line, "[EmbedThumbnail]") {
 				job.Status = "processing"
 				job.Percent = 99
-				job.Message = "Converting to MP3 (320 kbps)..."
+				job.Message = fmt.Sprintf("Converting to %s...", preset.Label)
 				m.setJob(job)
 			}
 		}
@@ -326,7 +334,7 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 	info, err := os.Stat(finalPath)
 	if err != nil {
 		job.Status = "error"
-		job.Message = "Output MP3 file not found after download"
+		job.Message = fmt.Sprintf("Output %s file not found after download", strings.ToUpper(preset.Format))
 		m.setJob(job)
 		return
 	}
@@ -341,16 +349,18 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 	}
 
 	stored := StoredTrack{
-		ID:         job.TrackID,
-		Title:      title,
-		Artist:     artist,
-		Album:      strings.TrimSpace(job.Album),
-		CoverURL:   strings.TrimSpace(job.CoverURL),
-		FileName:   finalName,
-		Ext:        ".mp3",
-		SizeBytes:  info.Size(),
-		UploadedAt: time.Now().UnixMilli(),
-		StreamURL:  "/api/stream/" + job.TrackID,
+		ID:           job.TrackID,
+		Title:        title,
+		Artist:       artist,
+		Album:        strings.TrimSpace(job.Album),
+		CoverURL:     strings.TrimSpace(job.CoverURL),
+		FileName:     finalName,
+		Ext:          ext,
+		AudioQuality: preset.ID,
+		BitrateKbps:  preset.BitrateKbps,
+		SizeBytes:    info.Size(),
+		UploadedAt:   time.Now().UnixMilli(),
+		StreamURL:    "/api/stream/" + job.TrackID,
 	}
 	if err := m.store.PutTrack(stored); err != nil {
 		job.Status = "error"
@@ -361,7 +371,7 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 
 	job.Status = "done"
 	job.Percent = 100
-	job.Message = "Saved MP3 (320 kbps)"
+	job.Message = fmt.Sprintf("Saved %s", preset.Label)
 	job.FileName = finalName
 	job.StreamURL = stored.StreamURL
 	m.setJob(job)

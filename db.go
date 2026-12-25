@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS library_kv (
 	value_json TEXT NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS settings_kv (
+	key        TEXT PRIMARY KEY,
+	value      TEXT NOT NULL,
+	updated_at INTEGER NOT NULL DEFAULT 0
+);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {
@@ -84,5 +90,10 @@ func OpenDatabase(dataDir string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("init sqlite schema: %w", err)
 	}
+
+	// Safe incremental migrations for existing mazzi.db files.
+	_, _ = db.Exec(`ALTER TABLE tracks ADD COLUMN audio_quality TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE tracks ADD COLUMN bitrate_kbps INTEGER NOT NULL DEFAULT 0`)
+
 	return db, nil
 }
