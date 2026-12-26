@@ -87,6 +87,36 @@ CREATE TABLE IF NOT EXISTS taste_events (
 
 CREATE INDEX IF NOT EXISTS idx_taste_events_client_time ON taste_events(client_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_taste_events_track ON taste_events(client_id, track_id);
+
+CREATE TABLE IF NOT EXISTS client_devices (
+	client_id     TEXT NOT NULL,
+	device_id     TEXT NOT NULL,
+	device_name   TEXT NOT NULL DEFAULT '',
+	device_os     TEXT NOT NULL DEFAULT '',
+	app_version   TEXT NOT NULL DEFAULT '',
+	first_seen_at INTEGER NOT NULL DEFAULT 0,
+	last_seen_at  INTEGER NOT NULL DEFAULT 0,
+	last_ip       TEXT NOT NULL DEFAULT '',
+	bytes_used    INTEGER NOT NULL DEFAULT 0,
+	blocked       INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (client_id, device_id),
+	FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_devices_client ON client_devices(client_id, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS client_daily_stats (
+	client_id  TEXT NOT NULL,
+	day_ymd    TEXT NOT NULL,
+	bytes_down INTEGER NOT NULL DEFAULT 0,
+	bytes_up   INTEGER NOT NULL DEFAULT 0,
+	plays      INTEGER NOT NULL DEFAULT 0,
+	uploads    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (client_id, day_ymd),
+	FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_daily_stats_day ON client_daily_stats(day_ymd DESC);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {
@@ -109,8 +139,22 @@ func OpenDatabase(dataDir string) (*sql.DB, error) {
 	}
 
 	// Safe incremental migrations for existing mazzi.db files.
-	_, _ = db.Exec(`ALTER TABLE tracks ADD COLUMN audio_quality TEXT NOT NULL DEFAULT ''`)
-	_, _ = db.Exec(`ALTER TABLE tracks ADD COLUMN bitrate_kbps INTEGER NOT NULL DEFAULT 0`)
+	migrations := []string{
+		`ALTER TABLE tracks ADD COLUMN audio_quality TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE tracks ADD COLUMN bitrate_kbps INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tracks ADD COLUMN uploaded_by TEXT NOT NULL DEFAULT 'admin'`,
+		`ALTER TABLE clients ADD COLUMN role TEXT NOT NULL DEFAULT 'friend'`,
+		`ALTER TABLE clients ADD COLUMN note TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE clients ADD COLUMN max_devices INTEGER NOT NULL DEFAULT 3`,
+		`ALTER TABLE clients ADD COLUMN monthly_limit_bytes INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE clients ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE clients ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE clients ADD COLUMN bytes_uploaded INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE clients ADD COLUMN tracks_uploaded INTEGER NOT NULL DEFAULT 0`,
+	}
+	for _, stmt := range migrations {
+		_, _ = db.Exec(stmt)
+	}
 
 	return db, nil
 }

@@ -277,11 +277,11 @@ func (e *TasteEngine) fetchRelatedArtistIDs(artistID string) []string {
 }
 
 func (s *Server) requestClientID(r *http.Request) string {
-	_, cid := s.auth.ValidateRequestClient(r)
-	if cid == "" {
+	res := authFromContext(r)
+	if res.ClientID == "" {
 		return "admin"
 	}
-	return cid
+	return res.ClientID
 }
 
 func eventWeight(ev string) float64 {
@@ -334,8 +334,15 @@ func (s *Server) handleTasteEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Event == "play" && clientID != "admin" {
+		s.auth.AddClientPlay(clientID)
+	}
 	if req.Event == "like" || req.Event == "complete" || req.Event == "playlist_add" {
 		s.taste.invalidateForYou(clientID)
+	}
+	if req.Event == "play" && s.live != nil {
+		authRes := authFromContext(r)
+		s.live.Record(clientID, authRes.Device, req.TrackID, req.Title, req.Artist)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

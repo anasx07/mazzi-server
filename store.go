@@ -208,7 +208,7 @@ func (s *Store) load() error {
 	}
 
 	rows, err := s.db.Query(`
-		SELECT id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, last_played_at, stream_url
+		SELECT id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, uploaded_by, last_played_at, stream_url
 		FROM tracks`)
 	if err != nil {
 		return err
@@ -220,7 +220,7 @@ func (s *Store) load() error {
 		if err := rows.Scan(
 			&t.ID, &t.ISRC, &t.CanonicalKey, &t.Title, &t.Artist, &t.Album,
 			&t.DurationMs, &t.CoverURL, &t.FileName, &t.Ext, &t.AudioQuality, &t.BitrateKbps, &t.SizeBytes,
-			&t.UploadedAt, &t.LastPlayedAt, &t.StreamURL,
+			&t.UploadedAt, &t.UploadedBy, &t.LastPlayedAt, &t.StreamURL,
 		); err != nil {
 			return err
 		}
@@ -458,10 +458,14 @@ func (s *Store) PutTrack(t StoredTrack) error {
 		t.LastPlayedAt = time.Now().UnixMilli()
 	}
 
+	if t.UploadedBy == "" {
+		t.UploadedBy = "admin"
+	}
+
 	_, err := s.db.Exec(`
 		INSERT INTO tracks
-		(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, last_played_at, stream_url)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(id, isrc, canonical_key, title, artist, album, duration_ms, cover_url, file_name, ext, audio_quality, bitrate_kbps, size_bytes, uploaded_at, uploaded_by, last_played_at, stream_url)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			isrc = excluded.isrc,
 			canonical_key = excluded.canonical_key,
@@ -476,11 +480,12 @@ func (s *Store) PutTrack(t StoredTrack) error {
 			bitrate_kbps = excluded.bitrate_kbps,
 			size_bytes = excluded.size_bytes,
 			uploaded_at = excluded.uploaded_at,
+			uploaded_by = excluded.uploaded_by,
 			last_played_at = excluded.last_played_at,
 			stream_url = excluded.stream_url`,
 		t.ID, t.ISRC, t.CanonicalKey, t.Title, t.Artist, t.Album,
 		t.DurationMs, t.CoverURL, t.FileName, t.Ext, t.AudioQuality, t.BitrateKbps, t.SizeBytes,
-		t.UploadedAt, t.LastPlayedAt, t.StreamURL,
+		t.UploadedAt, t.UploadedBy, t.LastPlayedAt, t.StreamURL,
 	)
 	if err != nil {
 		return err
