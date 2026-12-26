@@ -79,6 +79,9 @@ func main() {
 		maxAgeDays: maxAgeDays,
 	}
 
+	// Background warm-up & 6h refresh for unified Morocco Top 15 chart.
+	srv.StartMoroccoChartWarmer()
+
 	// Background LRU / TTL cache janitor (protects Liked Songs & Playlists).
 	if maxCacheGB > 0 || maxAgeDays > 0 {
 		go func() {
@@ -118,6 +121,7 @@ func main() {
 	mux.HandleFunc("GET /api/taste/recent", srv.requireAuth(srv.handleTasteRecent))
 	mux.HandleFunc("GET /api/taste/for-you", srv.requireAuth(srv.handleTasteForYou))
 	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
+	mux.HandleFunc("GET /api/charts/morocco", srv.requireAuth(srv.handleMoroccoChart))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))
