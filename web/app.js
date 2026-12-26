@@ -348,12 +348,37 @@
     }
   }
 
+  let activeTrackObj = null;
+
+  function sendTasteEvent(track, eventName) {
+    if (!track || !track.id || !track.title || !track.artist) return;
+    apiFetch("/api/taste/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album || "",
+        coverUrl: track.coverUrl || "",
+        durationMs: track.durationMs || 0,
+        event: eventName,
+      }),
+    }).catch(() => {});
+  }
+
+  audioEl.addEventListener("ended", () => {
+    if (activeTrackObj) sendTasteEvent(activeTrackObj, "complete");
+  });
+
   function playTrack(track) {
     activeTrackId = track.id;
+    activeTrackObj = track;
     audioEl.src = track.streamUrl;
     nowTitle.textContent = track.title || track.fileName;
     nowArtist.textContent = track.artist || "Unknown Artist";
     audioEl.play().catch(() => {});
+    sendTasteEvent(track, "play");
     renderTracks();
   }
 

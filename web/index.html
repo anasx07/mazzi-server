@@ -429,7 +429,12 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Client / Admin</td><td>List stored audio tracks with pinned flag</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks/resolve</td><td>Client / Admin</td><td>Resolve canonical track by ID, alias, ISRC, or artist/title</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Client / Admin</td><td>Multipart upload (auto-deduplicates by ISRC/artist+title)</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Client / Admin</td><td>HTTP Range (206) audio stream</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Client / Admin</td><td>HTTP Range (206) audio stream (immutable cache)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/taste/event</td><td>Client / Admin</td><td>Record play, complete, skip, like, unlike, or playlist_add event</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/taste/recent</td><td>Client / Admin</td><td>Recently played distinct tracks (per client)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/taste/for-you</td><td>Client / Admin</td><td>Personalized Made For You feed (2h cached)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/radio</td><td>Client / Admin</td><td>Infinite Autoplay / Deezer Radio tracks</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/charts/morocco</td><td>Client / Admin</td><td>Sub-5ms cached Morocco Top 15 (Apple RSS rank + Deezer metadata)</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
