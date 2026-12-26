@@ -646,7 +646,75 @@
     }
   }
 
+  function renderOverviewCommunity() {
+    const liveList = document.getElementById("ovLiveList");
+    const liveBadge = document.getElementById("ovLiveBadge");
+    const contribList = document.getElementById("ovContribList");
+    if (!liveList || !contribList || !liveBadge) return;
+
+    const liveItems = [];
+    for (const c of allClients) {
+      for (const s of c.liveNow || []) {
+        liveItems.push({ member: c.name, role: c.role || "friend", session: s });
+      }
+    }
+    liveBadge.innerHTML = `<span class="live-dot"></span>${liveItems.length} live`;
+
+    if (!liveItems.length) {
+      liveList.innerHTML = `<div class="empty">Nobody is streaming right now.</div>`;
+    } else {
+      liveList.innerHTML = "";
+      for (const item of liveItems.slice(0, 6)) {
+        const el = document.createElement("div");
+        el.className = "job-item";
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.style.fontWeight = "600";
+        title.textContent = `${item.member} · ${item.session.title || "Track"}`;
+        const sub = document.createElement("div");
+        sub.className = "track-artist-cell";
+        sub.textContent = `${item.session.artist || "Unknown"} · ${item.session.deviceName || "Device"} (${item.session.deviceOs || "Unknown"})`;
+        left.append(title, sub);
+        const right = document.createElement("span");
+        right.className = "pill live";
+        right.innerHTML = `<span class="live-dot"></span>Live`;
+        el.append(left, right);
+        liveList.appendChild(el);
+      }
+    }
+
+    const top = [...allClients]
+      .filter((c) => (c.tracksUploaded || 0) > 0 || (c.helpedPlays || 0) > 0)
+      .sort((a, b) => (b.tracksUploaded || 0) - (a.tracksUploaded || 0) || (b.helpedPlays || 0) - (a.helpedPlays || 0))
+      .slice(0, 5);
+
+    if (!top.length) {
+      contribList.innerHTML = `<div class="empty">No community contributions yet.</div>`;
+    } else {
+      contribList.innerHTML = "";
+      top.forEach((c, idx) => {
+        const el = document.createElement("div");
+        el.className = "job-item";
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.style.fontWeight = "600";
+        const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : `#${idx + 1}`;
+        title.textContent = `${medal} ${c.name}`;
+        const sub = document.createElement("div");
+        sub.className = "track-artist-cell";
+        sub.textContent = `↑ ${c.tracksUploaded || 0} songs · ${formatBytes(c.bytesUploaded || 0)} · Helped ${c.helpedPlays || 0}×`;
+        left.append(title, sub);
+        const right = document.createElement("span");
+        right.className = `pill ${c.balanceBadge || "contributor"}`;
+        right.textContent = c.balanceBadge || "new";
+        el.append(left, right);
+        contribList.appendChild(el);
+      });
+    }
+  }
+
   function renderClients() {
+    renderOverviewCommunity();
     const liveCount = allClients.reduce((s, c) => s + ((c.liveNow && c.liveNow.length) ? c.liveNow.length : 0), 0);
     const totalDevices = allClients.reduce((s, c) => s + (c.activeDevices || 0), 0);
     const monthBytes = allClients.reduce((s, c) => s + (c.monthlyBytesUsed || 0), 0);
@@ -1176,7 +1244,7 @@
       if (logAutoRefresh.checked && !document.getElementById("view-logs").hidden) {
         void loadLogs();
       }
-      if (!document.getElementById("view-clients").hidden) {
+      if (!document.getElementById("view-clients").hidden || !document.getElementById("view-overview").hidden) {
         void loadClients();
       }
     }
