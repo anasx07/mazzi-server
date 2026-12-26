@@ -506,7 +506,7 @@
           <section id="view-docs" class="view" hidden>
             <div class="panel-card">
               <h2>API Reference</h2>
-              <p class="muted">Authenticate with <code>Authorization: Bearer &lt;API_KEY&gt;</code>, <code>X-API-Key</code>, <code>?token=</code>, or session cookie.</p>
+              <p class="muted">Authenticate with <code>Authorization: Bearer &lt;API_KEY&gt;</code>, <code>X-API-Key</code>, <code>?token=</code>, or session cookie. Clients may also pass <code>X-Device-Id</code> (or <code>?did=</code>), <code>X-Device-Name</code>, <code>X-Device-OS</code>, and <code>X-App-Version</code> for persistent device detection.</p>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
@@ -535,10 +535,15 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup/db</td><td>Admin</td><td>Download full SQLite DB snapshot (clients, taste, all libraries)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/update/check</td><td>Admin</td><td>Check GitHub Releases for newer version</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/update/apply</td><td>Admin</td><td>Download, verify SHA-256, swap binary &amp; restart</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients</td><td>Admin</td><td>List device clients with traffic &amp; status</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients</td><td>Admin</td><td>Create new device client token</td></tr>
-                    <tr><td><span class="method put">PATCH</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Enable/disable or rename device client</td></tr>
-                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Delete device client token</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients</td><td>Admin</td><td>List Friends &amp; Family members with devices, quotas, contributions &amp; risk badges</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients/live</td><td>Admin</td><td>Live active streaming sessions across all members</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients</td><td>Admin</td><td>Create new member token (supports role, maxDevices, monthlyLimitBytes, expiresAt)</td></tr>
+                    <tr><td><span class="method put">PATCH</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Update member name, group, note, enabled state, quotas, expiry &amp; upload permission</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients/{id}/rotate</td><td>Admin</td><td>Rotate member token while preserving playlists, taste &amp; stats</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients/{id}/details</td><td>Admin</td><td>Fetch member devices list &amp; 14-day daily traffic/upload stats</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/clients/{id}/devices/{did}/block</td><td>Admin</td><td>Block or unblock a single persistent device</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/clients/{id}/devices/{did}</td><td>Admin</td><td>Remove/forget a registered device</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/clients/{id}</td><td>Admin</td><td>Delete member token and registered devices</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/logs</td><td>Admin</td><td>Fetch recent server log entries</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/logs</td><td>Admin</td><td>Clear in-memory log buffer</td></tr>
                   </tbody>
