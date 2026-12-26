@@ -125,6 +125,7 @@ func main() {
 	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
 	mux.HandleFunc("GET /api/charts/morocco", srv.requireAuth(srv.handleMoroccoChart))
 	mux.HandleFunc("GET /api/me/stats", srv.requireAuth(srv.handleMyStats))
+	mux.HandleFunc("GET /api/community/feed", srv.requireAuth(srv.handleCommunityFeed))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))

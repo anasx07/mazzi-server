@@ -28,6 +28,7 @@ type PlaylistMetadata struct {
 	LocalCoverPath *string         `json:"localCoverPath"`
 	SpotifyURL     *string         `json:"spotifyUrl"`
 	SourceType     string          `json:"sourceType"`
+	IsPublic       *bool           `json:"isPublic,omitempty"`
 	Tracks         []TrackMetadata `json:"tracks"`
 	ImportedAt     uint64          `json:"importedAt"`
 }
