@@ -417,10 +417,19 @@ func (s *Server) handleFollowUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
+	alreadyFollowing := s.isFollowing(viewer, targetID)
 	_, _ = s.store.db.Exec(`
 		INSERT OR IGNORE INTO client_follows (follower_id, following_id, created_at)
 		VALUES (?, ?, ?)`, viewer, targetID, now,
 	)
+	if !alreadyFollowing {
+		actorName := s.resolveDisplayName(viewer)
+		if s.isFollowing(targetID, viewer) {
+			s.createNotification(targetID, viewer, "follow_back", viewer, actorName+" followed you back — you're now Mutual Friends!")
+		} else {
+			s.createNotification(targetID, viewer, "follow", viewer, actorName+" started following you")
+		}
+	}
 	sum, _ := s.buildUserSummary(targetID, viewer)
 	writeJSON(w, http.StatusOK, sum)
 }

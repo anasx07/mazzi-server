@@ -125,6 +125,8 @@ func main() {
 	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
 	mux.HandleFunc("GET /api/charts/morocco", srv.requireAuth(srv.handleMoroccoChart))
 	mux.HandleFunc("GET /api/me/stats", srv.requireAuth(srv.handleMyStats))
+	mux.HandleFunc("GET /api/me/notifications", srv.requireAuth(srv.handleGetNotifications))
+	mux.HandleFunc("POST /api/me/notifications/read", srv.requireAuth(srv.handleMarkNotificationsRead))
 	mux.HandleFunc("GET /api/me/profile", srv.requireAuth(srv.handleGetMyProfile))
 	mux.HandleFunc("PUT /api/me/profile", srv.requireAuth(srv.handleUpdateMyProfile))
 	mux.HandleFunc("POST /api/me/avatar", srv.requireAuth(srv.handleUploadAvatar))
