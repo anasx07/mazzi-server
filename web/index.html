@@ -258,57 +258,120 @@
             </div>
           </section>
 
-          <!-- VIEW: CLIENTS -->
+          <!-- VIEW: CLIENTS (Friends & Family) -->
           <section id="view-clients" class="view" hidden>
             <div class="metric-grid">
               <div class="metric-card">
-                <div class="metric-label">TOTAL CLIENTS</div>
-                <div class="metric-value" id="clTotal">0</div>
+                <div class="metric-label">LIVE NOW</div>
+                <div class="metric-value" id="clLive" style="color: var(--green)">0</div>
               </div>
               <div class="metric-card">
-                <div class="metric-label">ENABLED</div>
-                <div class="metric-value" id="clEnabled" style="color: var(--green)">0</div>
+                <div class="metric-label">ACTIVE DEVICES</div>
+                <div class="metric-value" id="clDevices">0</div>
               </div>
               <div class="metric-card">
-                <div class="metric-label">DISABLED</div>
-                <div class="metric-value" id="clDisabled" style="color: #f87171">0</div>
+                <div class="metric-label">THIS MONTH</div>
+                <div class="metric-value" id="clMonthTraffic">0 B</div>
               </div>
               <div class="metric-card">
-                <div class="metric-label">CLIENT TRAFFIC</div>
-                <div class="metric-value" id="clTraffic">0 B</div>
+                <div class="metric-label">TOP CONTRIBUTOR</div>
+                <div class="metric-value" id="clTopContrib" style="font-size: 18px">—</div>
               </div>
             </div>
+
+            <div id="clAlertsBanner" class="alerts-banner" hidden></div>
 
             <div class="panel-card">
               <div class="card-head">
                 <div>
-                  <h2>Clients / Devices</h2>
-                  <div class="card-sub">Create per-device API tokens (iPhone, PC, Car) with enable/disable &amp; traffic tracking.</div>
+                  <h2>Friends &amp; Family</h2>
+                  <div class="card-sub">One token per person — synced across their PC, iPhone &amp; TV with persistent device detection, quotas &amp; contributions.</div>
                 </div>
                 <form id="addClientForm" class="table-controls">
-                  <input id="newClientName" type="text" placeholder="Device name (e.g. iPhone)" required />
-                  <button id="addClientBtn" type="submit" class="btn btn-accent">+ Add Client</button>
+                  <input id="newClientName" type="text" placeholder="Member name (e.g. Youssef)" required />
+                  <select id="newClientRole" aria-label="Role">
+                    <option value="friend">Friend</option>
+                    <option value="family">Family</option>
+                    <option value="vip">VIP</option>
+                    <option value="guest">Guest</option>
+                  </select>
+                  <input id="newClientMaxDev" type="number" min="0" max="20" value="3" title="Max devices (0 = unlimited)" style="width:74px" />
+                  <button id="addClientBtn" type="submit" class="btn btn-accent">+ Add Member</button>
                 </form>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Enabled</th>
-                      <th>Client</th>
-                      <th>Token</th>
-                      <th>Last Used</th>
-                      <th>Traffic</th>
+                      <th>On</th>
+                      <th>Member</th>
+                      <th>Devices</th>
+                      <th>Contribution</th>
+                      <th>Consumption</th>
+                      <th>Last Seen</th>
                       <th class="right">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="clientsTbody">
-                    <tr><td colspan="6" class="empty">No device clients yet. Add one above to issue a scoped token.</td></tr>
+                    <tr><td colspan="7" class="empty">No members yet. Add a friend or family member above to issue their token.</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </section>
+
+          <!-- Edit Member Modal -->
+          <div id="clientEditModal" class="modal-backdrop" hidden>
+            <div class="modal-card">
+              <div class="card-head" style="margin-bottom:14px">
+                <h2 id="editClientTitle">Edit Member</h2>
+                <button id="closeEditModalBtn" type="button" class="btn btn-ghost">Close</button>
+              </div>
+              <form id="editClientForm" class="form">
+                <input id="editClientId" type="hidden" />
+                <div class="row-2">
+                  <div class="field">
+                    <label for="editClientName">Name</label>
+                    <input id="editClientName" type="text" required />
+                  </div>
+                  <div class="field">
+                    <label for="editClientRole">Group</label>
+                    <select id="editClientRole">
+                      <option value="friend">Friend</option>
+                      <option value="family">Family</option>
+                      <option value="vip">VIP</option>
+                      <option value="guest">Guest</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="row-2">
+                  <div class="field">
+                    <label for="editClientMaxDev">Max Devices (0 = unlimited)</label>
+                    <input id="editClientMaxDev" type="number" min="0" max="50" />
+                  </div>
+                  <div class="field">
+                    <label for="editClientLimitGB">Monthly Cap in GB (0 = unlimited)</label>
+                    <input id="editClientLimitGB" type="number" min="0" step="0.5" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="editClientExpiry">Expiry Date (optional)</label>
+                  <input id="editClientExpiry" type="date" />
+                </div>
+                <div class="field">
+                  <label for="editClientNote">Note</label>
+                  <input id="editClientNote" type="text" placeholder="Optional note..." />
+                </div>
+                <label class="badge-muted check-pill" style="width:fit-content">
+                  <input id="editClientAllowUpload" type="checkbox" /> Allow Uploads (Contribute to VPS)
+                </label>
+                <div class="row-2" style="margin-top:8px">
+                  <button type="button" id="cancelEditModalBtn" class="btn btn-ghost">Cancel</button>
+                  <button type="submit" class="btn btn-accent">Save Changes</button>
+                </div>
+              </form>
+            </div>
+          </div>
 
           <!-- VIEW: LOGS -->
           <section id="view-logs" class="view" hidden>
@@ -336,7 +399,7 @@
             <div class="two-col">
               <div class="panel-card">
                 <h2>Admin Credentials</h2>
-                <p class="muted">Change your panel username and password (stored salted &amp; hashed in <code>auth.json</code>).</p>
+                <p class="muted">Change your panel username and password (stored salted &amp; hashed in <code>mazzi.db</code>).</p>
                 <form id="credsForm" class="form">
                   <div class="field">
                     <label for="newUsername">Username</label>
