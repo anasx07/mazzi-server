@@ -262,13 +262,49 @@ func (s *Store) load() error {
 	return nil
 }
 
+func libraryKeyForClient(clientID string) string {
+	trimmed := strings.TrimSpace(clientID)
+	if trimmed == "" || trimmed == "admin" {
+		return "default"
+	}
+	return "client:" + sanitizeID(trimmed)
+}
+
 func (s *Store) GetLibrary() LibraryState {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.library
+	return s.GetLibraryForClient("")
+}
+
+func (s *Store) GetLibraryForClient(clientID string) LibraryState {
+	key := libraryKeyForClient(clientID)
+	if key == "default" {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.library
+	}
+
+	var raw string
+	if err := s.db.QueryRow(`SELECT value_json FROM library_kv WHERE key = ?`, key).Scan(&raw); err != nil {
+		return LibraryState{Playlists: []PlaylistMetadata{}, SavedTracks: []TrackMetadata{}}
+	}
+	var lib LibraryState
+	if err := json.Unmarshal([]byte(raw), &lib); err != nil {
+		return LibraryState{Playlists: []PlaylistMetadata{}, SavedTracks: []TrackMetadata{}}
+	}
+	if lib.Playlists == nil {
+		lib.Playlists = []PlaylistMetadata{}
+	}
+	if lib.SavedTracks == nil {
+		lib.SavedTracks = []TrackMetadata{}
+	}
+	return lib
 }
 
 func (s *Store) SaveLibrary(lib LibraryState) error {
+	return s.SaveLibraryForClient("", lib)
+}
+
+func (s *Store) SaveLibraryForClient(clientID string, lib LibraryState) error {
+	key := libraryKeyForClient(clientID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if lib.Playlists == nil {
@@ -283,13 +319,15 @@ func (s *Store) SaveLibrary(lib LibraryState) error {
 	}
 	if _, err := s.db.Exec(`
 		INSERT INTO library_kv (key, value_json, updated_at)
-		VALUES ('default', ?, ?)
+		VALUES (?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-		string(raw), time.Now().UnixMilli(),
+		key, string(raw), time.Now().UnixMilli(),
 	); err != nil {
 		return err
 	}
-	s.library = lib
+	if key == "default" {
+		s.library = lib
+	}
 	return nil
 }
 
@@ -584,12 +622,31 @@ func (s *Store) PinnedIDs() map[string]struct{} {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	pinned := make(map[string]struct{})
-	for _, t := range s.library.SavedTracks {
-		pinned[sanitizeID(t.ID)] = struct{}{}
-	}
-	for _, pl := range s.library.Playlists {
-		for _, t := range pl.Tracks {
+	addLib := func(lib LibraryState) {
+		for _, t := range lib.SavedTracks {
 			pinned[sanitizeID(t.ID)] = struct{}{}
+		}
+		for _, pl := range lib.Playlists {
+			for _, t := range pl.Tracks {
+				pinned[sanitizeID(t.ID)] = struct{}{}
+			}
+		}
+	}
+	addLib(s.library)
+
+	// Protect every client's liked songs & playlists from LRU/TTL eviction.
+	rows, err := s.db.Query(`SELECT value_json FROM library_kv WHERE key != 'default'`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				continue
+			}
+			var lib LibraryState
+			if err := json.Unmarshal([]byte(raw), &lib); err == nil {
+				addLib(lib)
+			}
 		}
 	}
 	return pinned
