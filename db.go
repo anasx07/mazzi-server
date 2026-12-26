@@ -197,6 +197,16 @@ CREATE TABLE IF NOT EXISTS artist_release_state (
 	last_release_date  TEXT NOT NULL DEFAULT '',
 	checked_at         INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS playlist_likes (
+	client_id   TEXT NOT NULL,
+	owner_id    TEXT NOT NULL,
+	playlist_id TEXT NOT NULL,
+	created_at  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (client_id, owner_id, playlist_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_likes_target ON playlist_likes(owner_id, playlist_id);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {
