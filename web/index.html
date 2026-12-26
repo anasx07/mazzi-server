@@ -533,6 +533,9 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/profile</td><td>Client / Admin</td><td>Get own display name, bio, avatar &amp; follow counts</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/notifications</td><td>Client / Admin</td><td>Fetch follow, follow-back &amp; collab invite notifications</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/me/notifications/read</td><td>Client / Admin</td><td>Mark all (or one) notifications as read</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/artists</td><td>Client / Admin</td><td>List followed artists (subscribed to Release Radar)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/artists/{id}/follow</td><td>Client / Admin</td><td>Follow an artist for new release notifications</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/artists/{id}/follow</td><td>Client / Admin</td><td>Unfollow an artist</td></tr>
                     <tr><td><span class="method put">PUT</span></td><td class="mono">/api/me/profile</td><td>Client / Admin</td><td>Update own display name, bio &amp; shareStatus toggle</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/me/avatar</td><td>Client / Admin</td><td>Upload profile avatar (JPG/PNG/WebP, max 2 MB)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/users</td><td>Client / Admin</td><td>List Friends &amp; Family profiles with follow/mutual status</td></tr>
