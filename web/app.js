@@ -565,6 +565,28 @@
       const wrap = document.createElement("div");
       wrap.className = "actions-cell";
 
+      const inviteBtn = document.createElement("button");
+      inviteBtn.className = "btn btn-primary";
+      inviteBtn.textContent = "Copy Invite";
+      inviteBtn.onclick = async () => {
+        const payload = JSON.stringify({
+          u: window.location.origin,
+          t: c.token,
+          n: c.name,
+        });
+        const encoded = btoa(unescape(encodeURIComponent(payload)))
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/, "");
+        const inviteCode = `mazzi:${encoded}`;
+        try {
+          await navigator.clipboard.writeText(inviteCode);
+          showToast(`Invite code copied for ${c.name}`);
+        } catch {
+          showToast(inviteCode);
+        }
+      };
+
       const copyBtn = document.createElement("button");
       copyBtn.className = "btn btn-ghost";
       copyBtn.textContent = "Copy Token";
@@ -576,6 +598,7 @@
           showToast(c.token);
         }
       };
+      wrap.appendChild(inviteBtn);
 
       const delBtn = document.createElement("button");
       delBtn.className = "btn btn-danger";
