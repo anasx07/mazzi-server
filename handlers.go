@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 
 const serverVersion = "0.9.2"
 
+type authCtxKey struct{}
+
 type Server struct {
 	store      *Store
 	downloader *DownloadManager
@@ -22,9 +25,17 @@ type Server struct {
 	updater    *UpdateManager
 	metrics    *MetricsCollector
 	taste      *TasteEngine
+	live       *LiveTracker
 	logs       *LogBuffer
 	maxCacheGB int64
 	maxAgeDays int
+}
+
+func authFromContext(r *http.Request) AuthOutcome {
+	if v, ok := r.Context().Value(authCtxKey{}).(AuthOutcome); ok {
+		return v
+	}
+	return AuthOutcome{Device: extractDeviceInfo(r)}
 }
 
 type countingResponseWriter struct {
@@ -54,7 +65,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, Range")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, Range, X-Device-Id, X-Device-Name, X-Device-OS, X-App-Version")
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -70,11 +81,21 @@ func (s *Server) checkAuth(r *http.Request) bool {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.checkAuth(r) {
-			writeError(w, http.StatusUnauthorized, "unauthorized: please sign in")
+		res := s.auth.AuthorizeRequest(r)
+		if !res.OK {
+			status := res.Status
+			if status == 0 {
+				status = http.StatusUnauthorized
+			}
+			msg := res.Reason
+			if msg == "" {
+				msg = "unauthorized: please sign in"
+			}
+			writeError(w, status, msg)
 			return
 		}
-		next(w, r)
+		ctx := context.WithValue(r.Context(), authCtxKey{}, res)
+		next(w, r.WithContext(ctx))
 	}
 }
 
@@ -82,16 +103,21 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 // Scoped per-device client tokens (mz_...) are rejected with 403 Forbidden.
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ok, clientID := s.auth.ValidateRequestClient(r)
-		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized: please sign in")
+		res := s.auth.AuthorizeRequest(r)
+		if !res.OK {
+			status := res.Status
+			if status == 0 {
+				status = http.StatusUnauthorized
+			}
+			writeError(w, status, res.Reason)
 			return
 		}
-		if clientID != "" {
+		if res.ClientID != "" {
 			writeError(w, http.StatusForbidden, "forbidden: admin access required")
 			return
 		}
-		next(w, r)
+		ctx := context.WithValue(r.Context(), authCtxKey{}, res)
+		next(w, r.WithContext(ctx))
 	}
 }
 
@@ -266,6 +292,16 @@ func (s *Server) handleListTracks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
+	authRes := authFromContext(r)
+	uploaderID := "admin"
+	if authRes.ClientID != "" {
+		uploaderID = authRes.ClientID
+		if cl, ok := s.auth.GetClientByID(authRes.ClientID); ok && !cl.AllowUpload {
+			writeError(w, http.StatusForbidden, "uploads disabled for your account")
+			return
+		}
+	}
+
 	// Allow up to 150 MB uploads per track (FLAC/WAV support).
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart form: "+err.Error())
@@ -389,11 +425,15 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		BitrateKbps:  bitrateKbps,
 		SizeBytes:    written,
 		UploadedAt:   time.Now().UnixMilli(),
+		UploadedBy:   uploaderID,
 		StreamURL:    "/api/stream/" + safeID,
 	}
 	if err := s.store.PutTrack(track); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save track index: "+err.Error())
 		return
+	}
+	if authRes.ClientID != "" {
+		s.auth.AddClientUpload(authRes.ClientID, written)
 	}
 
 	writeJSON(w, http.StatusCreated, track)
@@ -442,7 +482,20 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 	s.metrics.StreamStart()
 	defer s.metrics.StreamEnd()
 
-	_, clientID := s.auth.ValidateRequestClient(r)
+	authRes := authFromContext(r)
+	clientID := authRes.ClientID
+	if clientID != "" {
+		if cl, ok := s.auth.GetClientByID(clientID); ok && cl.MonthlyLimitBytes > 0 {
+			usedMonth := s.auth.GetClientMonthlyBytes(clientID)
+			if usedMonth >= cl.MonthlyLimitBytes {
+				writeError(w, http.StatusTooManyRequests, "monthly bandwidth quota reached")
+				return
+			}
+		}
+	}
+	if s.live != nil {
+		s.live.Record(clientID, authRes.Device, track.ID, track.Title, track.Artist)
+	}
 	var clientBytes int64
 
 	w.Header().Set("Content-Type", contentType)
@@ -457,7 +510,7 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 	// http.ServeContent natively handles HTTP Range (206 Partial Content) & Accept-Ranges.
 	http.ServeContent(cw, r, track.FileName, info.ModTime(), f)
 	if clientID != "" && clientBytes > 0 {
-		s.auth.AddClientBytes(clientID, clientBytes)
+		s.auth.AddClientTraffic(clientID, authRes.Device.ID, clientBytes, authRes.Device.IP)
 	}
 }
 
@@ -613,44 +666,200 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type EnrichedClient struct {
+	ClientToken
+	DevicesCount     int           `json:"devicesCount"`
+	ActiveDevices    int           `json:"activeDevices"`
+	MonthlyBytesUsed uint64        `json:"monthlyBytesUsed"`
+	HelpedPlays      int           `json:"helpedPlays"`
+	PlaysTotal       int           `json:"playsTotal"`
+	DistinctIPs24h   int           `json:"distinctIps24h"`
+	ConcurrentIPs    int           `json:"concurrentIps"`
+	RiskLevel        string        `json:"riskLevel"` // "ok" | "warn" | "high"
+	RiskReasons      []string      `json:"riskReasons,omitempty"`
+	BalanceBadge     string        `json:"balanceBadge"` // "contributor" | "balanced" | "consumer" | "new"
+	LiveNow          []LiveSession `json:"liveNow,omitempty"`
+}
+
+func (s *Server) buildEnrichedClient(c ClientToken) EnrichedClient {
+	devices := s.auth.ListClientDevices(c.ID)
+	activeDev := 0
+	for _, d := range devices {
+		if !d.Blocked {
+			activeDev++
+		}
+	}
+	monthly := s.auth.GetClientMonthlyBytes(c.ID)
+	helped := s.auth.GetClientHelpedCount(c.ID)
+	plays := s.auth.GetClientPlaysTotal(c.ID)
+	ips24 := s.auth.GetClientDistinctIPs24h(c.ID)
+
+	var live []LiveSession
+	concurrent := 0
+	if s.live != nil {
+		live, concurrent = s.live.ForClient(c.ID)
+	}
+
+	risk := "ok"
+	var reasons []string
+	if concurrent >= 2 {
+		risk = "high"
+		reasons = append(reasons, fmt.Sprintf("%d different IPs streaming simultaneously", concurrent))
+	}
+	if c.MaxDevices > 0 && activeDev >= c.MaxDevices {
+		if risk == "ok" {
+			risk = "warn"
+		}
+		reasons = append(reasons, fmt.Sprintf("Device quota full (%d/%d)", activeDev, c.MaxDevices))
+	}
+	if ips24 >= 6 {
+		if risk == "ok" {
+			risk = "warn"
+		}
+		reasons = append(reasons, fmt.Sprintf("%d distinct IPs in 24h", ips24))
+	}
+	if c.MonthlyLimitBytes > 0 && float64(monthly)/float64(c.MonthlyLimitBytes) >= 0.9 {
+		if risk == "ok" {
+			risk = "warn"
+		}
+		pct := int((float64(monthly) / float64(c.MonthlyLimitBytes)) * 100)
+		reasons = append(reasons, fmt.Sprintf("%d%% of monthly quota used", pct))
+	}
+	if c.ExpiresAt > 0 && time.Now().UnixMilli() > c.ExpiresAt {
+		risk = "warn"
+		reasons = append(reasons, "Token expired")
+	}
+
+	badge := "new"
+	if c.TracksUploaded >= 5 || helped >= 10 {
+		badge = "contributor"
+	} else if c.BytesUsed > 0 {
+		if c.BytesUploaded > 0 && c.BytesUploaded*5 >= c.BytesUsed {
+			badge = "balanced"
+		} else {
+			badge = "consumer"
+		}
+	}
+
+	return EnrichedClient{
+		ClientToken:      c,
+		DevicesCount:     len(devices),
+		ActiveDevices:    activeDev,
+		MonthlyBytesUsed: monthly,
+		HelpedPlays:      helped,
+		PlaysTotal:       plays,
+		DistinctIPs24h:   ips24,
+		ConcurrentIPs:    concurrent,
+		RiskLevel:        risk,
+		RiskReasons:      reasons,
+		BalanceBadge:     badge,
+		LiveNow:          live,
+	}
+}
+
 func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"clients": s.auth.ListClients()})
+	raw := s.auth.ListClients()
+	enriched := make([]EnrichedClient, 0, len(raw))
+	for _, c := range raw {
+		enriched = append(enriched, s.buildEnrichedClient(c))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": enriched})
 }
 
 func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
-	var req struct {
-		Name string `json:"name"`
-	}
+	var req CreateClientOptions
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	c, err := s.auth.CreateClient(req.Name)
+	c, err := s.auth.CreateClientWithOpts(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, c)
+	writeJSON(w, http.StatusCreated, s.buildEnrichedClient(c))
 }
 
 func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	defer r.Body.Close()
+	var req UpdateClientOptions
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	c, err := s.auth.UpdateClientWithOpts(id, req)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildEnrichedClient(c))
+}
+
+func (s *Server) handleRotateClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c, err := s.auth.RotateClientToken(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildEnrichedClient(c))
+}
+
+func (s *Server) handleClientDetails(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c, ok := s.auth.GetClientByID(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"client":     s.buildEnrichedClient(c),
+		"devices":    s.auth.ListClientDevices(id),
+		"dailyStats": s.auth.GetClientDailyStats(id, 14),
+	})
+}
+
+func (s *Server) handleBlockClientDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	did := r.PathValue("did")
+	defer r.Body.Close()
 	var req struct {
-		Name    *string `json:"name"`
-		Enabled *bool   `json:"enabled"`
+		Blocked bool `json:"blocked"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	c, err := s.auth.UpdateClient(id, req.Name, req.Enabled)
-	if err != nil {
+	if err := s.auth.SetDeviceBlocked(id, did, req.Blocked); err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, c)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deviceId": did, "blocked": req.Blocked})
+}
+
+func (s *Server) handleDeleteClientDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	did := r.PathValue("did")
+	deleted, err := s.auth.DeleteClientDevice(id, did)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deviceId": did})
+}
+
+func (s *Server) handleLiveRadar(w http.ResponseWriter, r *http.Request) {
+	sessions := []LiveSession{}
+	if s.live != nil {
+		sessions = s.live.ListAll()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 }
 
 func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request) {

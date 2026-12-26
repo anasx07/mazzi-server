@@ -67,6 +67,7 @@ func main() {
 	updater := NewUpdateManager(githubRepo)
 	metrics := NewMetricsCollector(dataDir)
 	taste := NewTasteEngine(db)
+	live := NewLiveTracker()
 	srv := &Server{
 		store:      store,
 		downloader: downloader,
@@ -74,6 +75,7 @@ func main() {
 		updater:    updater,
 		metrics:    metrics,
 		taste:      taste,
+		live:       live,
 		logs:       logBuf,
 		maxCacheGB: maxCacheGB,
 		maxAgeDays: maxAgeDays,
@@ -135,8 +137,13 @@ func main() {
 	mux.HandleFunc("GET /api/backup/db", srv.requireAdmin(srv.handleBackupDB))
 	mux.HandleFunc("POST /api/backup/restore", srv.requireAdmin(srv.handleRestoreBackup))
 	mux.HandleFunc("GET /api/clients", srv.requireAdmin(srv.handleListClients))
+	mux.HandleFunc("GET /api/clients/live", srv.requireAdmin(srv.handleLiveRadar))
 	mux.HandleFunc("POST /api/clients", srv.requireAdmin(srv.handleCreateClient))
 	mux.HandleFunc("PATCH /api/clients/{id}", srv.requireAdmin(srv.handleUpdateClient))
+	mux.HandleFunc("POST /api/clients/{id}/rotate", srv.requireAdmin(srv.handleRotateClient))
+	mux.HandleFunc("GET /api/clients/{id}/details", srv.requireAdmin(srv.handleClientDetails))
+	mux.HandleFunc("POST /api/clients/{id}/devices/{did}/block", srv.requireAdmin(srv.handleBlockClientDevice))
+	mux.HandleFunc("DELETE /api/clients/{id}/devices/{did}", srv.requireAdmin(srv.handleDeleteClientDevice))
 	mux.HandleFunc("DELETE /api/clients/{id}", srv.requireAdmin(srv.handleDeleteClient))
 	mux.HandleFunc("GET /api/logs", srv.requireAdmin(srv.handleGetLogs))
 	mux.HandleFunc("DELETE /api/logs", srv.requireAdmin(srv.handleClearLogs))

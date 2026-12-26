@@ -55,6 +55,7 @@ type StoredTrack struct {
 	BitrateKbps  int      `json:"bitrateKbps,omitempty"`
 	SizeBytes    int64    `json:"sizeBytes"`
 	UploadedAt   int64    `json:"uploadedAt"`
+	UploadedBy   string   `json:"uploadedBy,omitempty"`
 	LastPlayedAt int64    `json:"lastPlayedAt,omitempty"`
 	StreamURL    string   `json:"streamUrl"`
 }
