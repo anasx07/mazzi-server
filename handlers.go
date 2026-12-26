@@ -97,6 +97,12 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
+	ip := clientIPFromRequest(r)
+	if allowed, retrySec := loginLimiter.Check(ip); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("too many failed login attempts; retry in %ds", retrySec))
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -107,9 +113,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	token, username, err := s.auth.Login(req.Username, req.Password)
 	if err != nil {
+		loginLimiter.RecordFailure(ip)
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	loginLimiter.Reset(ip)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
