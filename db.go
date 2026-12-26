@@ -178,6 +178,25 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, is_read, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS client_artist_follows (
+	client_id   TEXT NOT NULL,
+	artist_id   TEXT NOT NULL,
+	artist_name TEXT NOT NULL,
+	picture_url TEXT NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (client_id, artist_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_artist_follows_artist ON client_artist_follows(artist_id);
+
+CREATE TABLE IF NOT EXISTS artist_release_state (
+	artist_id          TEXT PRIMARY KEY,
+	last_release_id    TEXT NOT NULL DEFAULT '',
+	last_release_title TEXT NOT NULL DEFAULT '',
+	last_release_date  TEXT NOT NULL DEFAULT '',
+	checked_at         INTEGER NOT NULL DEFAULT 0
+);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {

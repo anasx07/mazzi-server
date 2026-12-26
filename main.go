@@ -83,6 +83,8 @@ func main() {
 
 	// Background warm-up & 6h refresh for unified Morocco Top 15 chart.
 	srv.StartMoroccoChartWarmer()
+	// Background 6h release radar for followed artists.
+	srv.StartArtistReleaseRadar()
 
 	// Background LRU / TTL cache janitor (protects Liked Songs & Playlists).
 	if maxCacheGB > 0 || maxAgeDays > 0 {
@@ -127,6 +129,9 @@ func main() {
 	mux.HandleFunc("GET /api/me/stats", srv.requireAuth(srv.handleMyStats))
 	mux.HandleFunc("GET /api/me/notifications", srv.requireAuth(srv.handleGetNotifications))
 	mux.HandleFunc("POST /api/me/notifications/read", srv.requireAuth(srv.handleMarkNotificationsRead))
+	mux.HandleFunc("GET /api/me/artists", srv.requireAuth(srv.handleListFollowedArtists))
+	mux.HandleFunc("POST /api/artists/{id}/follow", srv.requireAuth(srv.handleFollowArtist))
+	mux.HandleFunc("DELETE /api/artists/{id}/follow", srv.requireAuth(srv.handleUnfollowArtist))
 	mux.HandleFunc("GET /api/me/profile", srv.requireAuth(srv.handleGetMyProfile))
 	mux.HandleFunc("PUT /api/me/profile", srv.requireAuth(srv.handleUpdateMyProfile))
 	mux.HandleFunc("POST /api/me/avatar", srv.requireAuth(srv.handleUploadAvatar))
