@@ -70,6 +70,23 @@ CREATE TABLE IF NOT EXISTS settings_kv (
 	value      TEXT NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS taste_events (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	client_id   TEXT NOT NULL DEFAULT 'admin',
+	track_id    TEXT NOT NULL,
+	title       TEXT NOT NULL,
+	artist      TEXT NOT NULL,
+	artist_id   TEXT NOT NULL DEFAULT '',
+	album       TEXT NOT NULL DEFAULT '',
+	cover_url   TEXT NOT NULL DEFAULT '',
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	event_type  TEXT NOT NULL,
+	created_at  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_taste_events_client_time ON taste_events(client_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_taste_events_track ON taste_events(client_id, track_id);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {

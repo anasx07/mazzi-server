@@ -21,6 +21,7 @@ type Server struct {
 	auth       *AuthManager
 	updater    *UpdateManager
 	metrics    *MetricsCollector
+	taste      *TasteEngine
 	logs       *LogBuffer
 	maxCacheGB int64
 	maxAgeDays int

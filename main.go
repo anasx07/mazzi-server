@@ -66,12 +66,14 @@ func main() {
 	downloader := NewDownloadManager(store, workers)
 	updater := NewUpdateManager(githubRepo)
 	metrics := NewMetricsCollector(dataDir)
+	taste := NewTasteEngine(db)
 	srv := &Server{
 		store:      store,
 		downloader: downloader,
 		auth:       auth,
 		updater:    updater,
 		metrics:    metrics,
+		taste:      taste,
 		logs:       logBuf,
 		maxCacheGB: maxCacheGB,
 		maxAgeDays: maxAgeDays,
@@ -112,6 +114,10 @@ func main() {
 	mux.HandleFunc("GET /api/tracks/resolve", srv.requireAuth(srv.handleResolveTrack))
 	mux.HandleFunc("POST /api/tracks/upload", srv.requireAuth(srv.handleUploadTrack))
 	mux.HandleFunc("GET /api/stream/{id}", srv.requireAuth(srv.handleStreamTrack))
+	mux.HandleFunc("POST /api/taste/event", srv.requireAuth(srv.handleTasteEvent))
+	mux.HandleFunc("GET /api/taste/recent", srv.requireAuth(srv.handleTasteRecent))
+	mux.HandleFunc("GET /api/taste/for-you", srv.requireAuth(srv.handleTasteForYou))
+	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))

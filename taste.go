@@ -1,0 +1,600 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type TasteEventRequest struct {
+	TrackID    string `json:"trackId"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	ArtistID   string `json:"artistId"`
+	Album      string `json:"album"`
+	CoverURL   string `json:"coverUrl"`
+	DurationMs int64  `json:"durationMs"`
+	Event      string `json:"event"` // play | complete | skip | like | unlike | playlist_add
+}
+
+type TasteTrack struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Artist     string `json:"artist"`
+	ArtistID   string `json:"artistId,omitempty"`
+	Album      string `json:"album"`
+	DurationMs int64  `json:"durationMs"`
+	CoverURL   string `json:"coverUrl,omitempty"`
+	SpotifyURL string `json:"spotifyUrl,omitempty"`
+	LastPlayed int64  `json:"lastPlayedAt,omitempty"`
+	PlayCount  int    `json:"playCount,omitempty"`
+}
+
+type SeedArtistInfo struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+}
+
+type ForYouResponse struct {
+	SeedArtists []SeedArtistInfo `json:"seedArtists"`
+	Tracks      []TasteTrack     `json:"tracks"`
+	GeneratedAt int64            `json:"generatedAt"`
+}
+
+type cacheItem struct {
+	data      any
+	expiresAt time.Time
+}
+
+type TasteEngine struct {
+	db     *sql.DB
+	http   *http.Client
+	mu     sync.RWMutex
+	cache  map[string]cacheItem
+	forYou map[string]cacheItem
+}
+
+func NewTasteEngine(db *sql.DB) *TasteEngine {
+	return &TasteEngine{
+		db: db,
+		http: &http.Client{
+			Timeout: 10 * time.Second,
+		},
+		cache:  make(map[string]cacheItem),
+		forYou: make(map[string]cacheItem),
+	}
+}
+
+func (e *TasteEngine) getCached(key string) (any, bool) {
+	e.mu.RLock()
+	item, ok := e.cache[key]
+	e.mu.RUnlock()
+	if !ok || time.Now().After(item.expiresAt) {
+		return nil, false
+	}
+	return item.data, true
+}
+
+func (e *TasteEngine) setCached(key string, data any, ttl time.Duration) {
+	e.mu.Lock()
+	e.cache[key] = cacheItem{data: data, expiresAt: time.Now().Add(ttl)}
+	e.mu.Unlock()
+}
+
+func (e *TasteEngine) invalidateForYou(clientID string) {
+	e.mu.Lock()
+	delete(e.forYou, clientID)
+	e.mu.Unlock()
+}
+
+func (e *TasteEngine) getJSON(rawURL string) (map[string]any, error) {
+	req, err := http.NewRequest("GET", rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "MazziServer/"+serverVersion)
+	resp, err := e.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("deezer http %d", resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func cleanDeezerID(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "dz_")
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return s
+}
+
+func primaryArtistName(raw string) string {
+	s := strings.TrimSpace(raw)
+	for _, sep := range []string{",", "&", "×", " feat.", " ft."} {
+		if idx := strings.Index(strings.ToLower(s), sep); idx > 0 {
+			s = s[:idx]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func (e *TasteEngine) resolveArtistID(artistID, artistName string) string {
+	if id := cleanDeezerID(artistID); id != "" {
+		return id
+	}
+	name := primaryArtistName(artistName)
+	if name == "" {
+		return ""
+	}
+	cacheKey := "aid:" + strings.ToLower(name)
+	if v, ok := e.getCached(cacheKey); ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	u := "https://api.deezer.com/search/artist?q=" + url.QueryEscape(name) + "&limit=1"
+	j, err := e.getJSON(u)
+	if err != nil {
+		return ""
+	}
+	data, _ := j["data"].([]any)
+	if len(data) == 0 {
+		return ""
+	}
+	first, _ := data[0].(map[string]any)
+	if idNum, ok := first["id"].(float64); ok && idNum > 0 {
+		idStr := strconv.FormatInt(int64(idNum), 10)
+		e.setCached(cacheKey, idStr, 24*time.Hour)
+		return idStr
+	}
+	return ""
+}
+
+func parseDeezerTrackList(raw map[string]any) []TasteTrack {
+	arr, _ := raw["data"].([]any)
+	out := make([]TasteTrack, 0, len(arr))
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		idNum, ok := m["id"].(float64)
+		if !ok || idNum <= 0 {
+			continue
+		}
+		title, _ := m["title"].(string)
+		if strings.TrimSpace(title) == "" {
+			continue
+		}
+		artistName := "Unknown Artist"
+		artistID := ""
+		if a, ok := m["artist"].(map[string]any); ok {
+			if n, ok := a["name"].(string); ok && n != "" {
+				artistName = n
+			}
+			if aid, ok := a["id"].(float64); ok && aid > 0 {
+				artistID = "dz_" + strconv.FormatInt(int64(aid), 10)
+			}
+		}
+		albumName := "Single"
+		cover := ""
+		if al, ok := m["album"].(map[string]any); ok {
+			if n, ok := al["title"].(string); ok && n != "" {
+				albumName = n
+			}
+			for _, k := range []string{"cover_xl", "cover_big", "cover_medium"} {
+				if c, ok := al[k].(string); ok && c != "" {
+					cover = c
+					break
+				}
+			}
+		}
+		var durMs int64
+		if d, ok := m["duration"].(float64); ok && d > 0 {
+			durMs = int64(d) * 1000
+		}
+		link, _ := m["link"].(string)
+		out = append(out, TasteTrack{
+			ID:         "dz_" + strconv.FormatInt(int64(idNum), 10),
+			Title:      title,
+			Artist:     artistName,
+			ArtistID:   artistID,
+			Album:      albumName,
+			DurationMs: durMs,
+			CoverURL:   cover,
+			SpotifyURL: link,
+		})
+	}
+	return out
+}
+
+func (e *TasteEngine) fetchDeezerTracks(cacheKey, apiURL string, ttl time.Duration) []TasteTrack {
+	if v, ok := e.getCached(cacheKey); ok {
+		if list, ok := v.([]TasteTrack); ok {
+			return list
+		}
+	}
+	j, err := e.getJSON(apiURL)
+	if err != nil {
+		return nil
+	}
+	tracks := parseDeezerTrackList(j)
+	if len(tracks) > 0 {
+		e.setCached(cacheKey, tracks, ttl)
+	}
+	return tracks
+}
+
+func (e *TasteEngine) fetchRelatedArtistIDs(artistID string) []string {
+	cacheKey := "rel:" + artistID
+	if v, ok := e.getCached(cacheKey); ok {
+		if list, ok := v.([]string); ok {
+			return list
+		}
+	}
+	j, err := e.getJSON("https://api.deezer.com/artist/" + artistID + "/related?limit=6")
+	if err != nil {
+		return nil
+	}
+	arr, _ := j["data"].([]any)
+	ids := make([]string, 0, len(arr))
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if idNum, ok := m["id"].(float64); ok && idNum > 0 {
+			ids = append(ids, strconv.FormatInt(int64(idNum), 10))
+		}
+	}
+	if len(ids) > 0 {
+		e.setCached(cacheKey, ids, 12*time.Hour)
+	}
+	return ids
+}
+
+func (s *Server) requestClientID(r *http.Request) string {
+	_, cid := s.auth.ValidateRequestClient(r)
+	if cid == "" {
+		return "admin"
+	}
+	return cid
+}
+
+func eventWeight(ev string) float64 {
+	switch ev {
+	case "play":
+		return 1.0
+	case "complete":
+		return 2.5
+	case "playlist_add":
+		return 4.0
+	case "like":
+		return 5.0
+	case "unlike":
+		return -2.0
+	case "skip":
+		return -1.5
+	default:
+		return 0
+	}
+}
+
+func (s *Server) handleTasteEvent(w http.ResponseWriter, r *http.Request) {
+	var req TasteEventRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	req.TrackID = strings.TrimSpace(req.TrackID)
+	req.Title = strings.TrimSpace(req.Title)
+	req.Artist = strings.TrimSpace(req.Artist)
+	req.Event = strings.ToLower(strings.TrimSpace(req.Event))
+	if req.TrackID == "" || req.Title == "" || req.Artist == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "trackId, title, and artist are required"})
+		return
+	}
+	if eventWeight(req.Event) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid event type"})
+		return
+	}
+
+	clientID := s.requestClientID(r)
+	now := time.Now().UnixMilli()
+	if _, err := s.taste.db.Exec(`
+		INSERT INTO taste_events (client_id, track_id, title, artist, artist_id, album, cover_url, duration_ms, event_type, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		clientID, req.TrackID, req.Title, req.Artist, strings.TrimSpace(req.ArtistID),
+		strings.TrimSpace(req.Album), strings.TrimSpace(req.CoverURL), req.DurationMs, req.Event, now,
+	); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if req.Event == "like" || req.Event == "complete" || req.Event == "playlist_add" {
+		s.taste.invalidateForYou(clientID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleTasteRecent(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 50 {
+			limit = n
+		}
+	}
+	clientID := s.requestClientID(r)
+	rows, err := s.taste.db.Query(`
+		SELECT track_id, title, artist, artist_id, album, cover_url, duration_ms, MAX(created_at) AS last_at, COUNT(*) AS plays
+		FROM taste_events
+		WHERE client_id = ? AND event_type IN ('play', 'complete')
+		GROUP BY track_id
+		ORDER BY last_at DESC
+		LIMIT ?`, clientID, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	tracks := make([]TasteTrack, 0)
+	for rows.Next() {
+		var t TasteTrack
+		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.ArtistID, &t.Album, &t.CoverURL, &t.DurationMs, &t.LastPlayed, &t.PlayCount); err != nil {
+			continue
+		}
+		tracks = append(tracks, t)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": tracks})
+}
+
+func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 40 {
+			limit = n
+		}
+	}
+	clientID := s.requestClientID(r)
+
+	s.taste.mu.RLock()
+	cached, ok := s.taste.forYou[clientID]
+	s.taste.mu.RUnlock()
+	if ok && time.Now().Before(cached.expiresAt) {
+		if resp, ok := cached.data.(ForYouResponse); ok {
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+	}
+
+	rows, err := s.taste.db.Query(`
+		SELECT track_id, artist, artist_id, event_type, created_at
+		FROM taste_events
+		WHERE client_id = ?
+		ORDER BY created_at DESC
+		LIMIT 500`, clientID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	type artistAgg struct {
+		name  string
+		id    string
+		score float64
+	}
+	artistScores := make(map[string]*artistAgg)
+	skipCounts := make(map[string]int)
+	nowMs := float64(time.Now().UnixMilli())
+
+	for rows.Next() {
+		var tid, artist, artistID, ev string
+		var createdAt int64
+		if err := rows.Scan(&tid, &artist, &artistID, &ev, &createdAt); err != nil {
+			continue
+		}
+		if ev == "skip" {
+			skipCounts[tid]++
+		}
+		primary := primaryArtistName(artist)
+		if primary == "" {
+			continue
+		}
+		key := strings.ToLower(primary)
+		ageDays := math.Max(0, (nowMs-float64(createdAt))/(1000*60*60*24))
+		decay := math.Exp(-ageDays / 21.0)
+		agg, exists := artistScores[key]
+		if !exists {
+			agg = &artistAgg{name: primary, id: artistID}
+			artistScores[key] = agg
+		}
+		if agg.id == "" && artistID != "" {
+			agg.id = artistID
+		}
+		agg.score += eventWeight(ev) * decay
+	}
+
+	sorted := make([]*artistAgg, 0, len(artistScores))
+	for _, agg := range artistScores {
+		if agg.score > 0.2 {
+			sorted = append(sorted, agg)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].score > sorted[j].score
+	})
+	if len(sorted) > 4 {
+		sorted = sorted[:4]
+	}
+
+	seedInfo := make([]SeedArtistInfo, 0, len(sorted))
+	discovery := make([]TasteTrack, 0, limit)
+	favorites := make([]TasteTrack, 0, limit)
+
+	for _, agg := range sorted {
+		dzID := s.taste.resolveArtistID(agg.id, agg.name)
+		if dzID == "" {
+			continue
+		}
+		seedInfo = append(seedInfo, SeedArtistInfo{
+			ID:    "dz_" + dzID,
+			Name:  agg.name,
+			Score: math.Round(agg.score*100) / 100,
+		})
+
+		// Artist radio gives balanced mix of similar artists + vibe
+		radio := s.taste.fetchDeezerTracks(
+			"radio:"+dzID,
+			"https://api.deezer.com/artist/"+dzID+"/radio?limit=12",
+			6*time.Hour,
+		)
+		discovery = append(discovery, radio...)
+
+		// Top tracks from the artist (favorites bucket)
+		top := s.taste.fetchDeezerTracks(
+			"top:"+dzID,
+			"https://api.deezer.com/artist/"+dzID+"/top?limit=5",
+			6*time.Hour,
+		)
+		favorites = append(favorites, top...)
+
+		// One hop into related artists for fresh discovery
+		relIDs := s.taste.fetchRelatedArtistIDs(dzID)
+		for i, rid := range relIDs {
+			if i >= 2 {
+				break
+			}
+			relTop := s.taste.fetchDeezerTracks(
+				"top:"+rid,
+				"https://api.deezer.com/artist/"+rid+"/top?limit=4",
+				6*time.Hour,
+			)
+			discovery = append(discovery, relTop...)
+		}
+	}
+
+	seen := make(map[string]bool)
+	result := make([]TasteTrack, 0, limit)
+	addTrack := func(t TasteTrack) {
+		if len(result) >= limit || skipCounts[t.ID] >= 2 {
+			return
+		}
+		dedupeKey := strings.ToLower(t.Title) + "|" + strings.ToLower(primaryArtistName(t.Artist))
+		if seen[t.ID] || seen[dedupeKey] {
+			return
+		}
+		seen[t.ID] = true
+		seen[dedupeKey] = true
+		result = append(result, t)
+	}
+
+	// ~70% discovery, ~30% favorites interleaved
+	di, fi := 0, 0
+	for len(result) < limit && (di < len(discovery) || fi < len(favorites)) {
+		for k := 0; k < 2 && di < len(discovery) && len(result) < limit; k++ {
+			addTrack(discovery[di])
+			di++
+		}
+		if fi < len(favorites) && len(result) < limit {
+			addTrack(favorites[fi])
+			fi++
+		}
+	}
+
+	resp := ForYouResponse{
+		SeedArtists: seedInfo,
+		Tracks:      result,
+		GeneratedAt: time.Now().UnixMilli(),
+	}
+	if len(result) > 0 {
+		s.taste.mu.Lock()
+		s.taste.forYou[clientID] = cacheItem{
+			data:      resp,
+			expiresAt: time.Now().Add(2 * time.Hour),
+		}
+		s.taste.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
+	artistID := r.URL.Query().Get("artistId")
+	artistName := r.URL.Query().Get("artistName")
+	limit := 15
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 30 {
+			limit = n
+		}
+	}
+	excluded := make(map[string]bool)
+	if raw := r.URL.Query().Get("exclude"); raw != "" {
+		for _, id := range strings.Split(raw, ",") {
+			if t := strings.TrimSpace(id); t != "" {
+				excluded[t] = true
+			}
+		}
+	}
+
+	dzID := s.taste.resolveArtistID(artistID, artistName)
+	if dzID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"tracks": []TasteTrack{}})
+		return
+	}
+
+	candidates := s.taste.fetchDeezerTracks(
+		"radio:"+dzID,
+		"https://api.deezer.com/artist/"+dzID+"/radio?limit=25",
+		6*time.Hour,
+	)
+	if len(candidates) < limit {
+		for i, rid := range s.taste.fetchRelatedArtistIDs(dzID) {
+			if i >= 3 {
+				break
+			}
+			candidates = append(candidates, s.taste.fetchDeezerTracks(
+				"top:"+rid,
+				"https://api.deezer.com/artist/"+rid+"/top?limit=5",
+				6*time.Hour,
+			)...)
+		}
+	}
+
+	seen := make(map[string]bool)
+	out := make([]TasteTrack, 0, limit)
+	for _, t := range candidates {
+		if len(out) >= limit {
+			break
+		}
+		if excluded[t.ID] || seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
+		out = append(out, t)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
+}
