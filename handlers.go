@@ -554,6 +554,44 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	_ = enc.Encode(payload)
 }
 
+func (s *Server) handleBackupDB(w http.ResponseWriter, r *http.Request) {
+	tmpFile, err := os.CreateTemp("", "mazzi-backup-*.db")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to allocate temp backup file")
+		return
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Remove(tmpPath) // VACUUM INTO requires target file not to exist yet
+	defer os.Remove(tmpPath)
+
+	escaped := strings.ReplaceAll(filepath.ToSlash(tmpPath), "'", "''")
+	if _, err := s.store.db.Exec(fmt.Sprintf("VACUUM INTO '%s'", escaped)); err != nil {
+		writeError(w, http.StatusInternalServerError, "sqlite backup failed: "+err.Error())
+		return
+	}
+
+	f, err := os.Open(tmpPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to open backup snapshot")
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to stat backup snapshot")
+		return
+	}
+
+	fileName := fmt.Sprintf("mazzi-backup-%s.db", time.Now().UTC().Format("2006-01-02"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fileName))
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+}
+
 func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
