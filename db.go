@@ -231,6 +231,9 @@ func OpenDatabase(dataDir string) (*sql.DB, error) {
 		`ALTER TABLE clients ADD COLUMN allow_upload INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE clients ADD COLUMN bytes_uploaded INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE clients ADD COLUMN tracks_uploaded INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE client_profiles ADD COLUMN followers_vis TEXT NOT NULL DEFAULT 'public'`,
+		`ALTER TABLE client_profiles ADD COLUMN following_vis TEXT NOT NULL DEFAULT 'public'`,
+		`ALTER TABLE client_profiles ADD COLUMN artists_vis TEXT NOT NULL DEFAULT 'public'`,
 	}
 	for _, stmt := range migrations {
 		_, _ = db.Exec(stmt)

@@ -18,6 +18,9 @@ type UserProfileSummary struct {
 	AvatarURL            string       `json:"avatarUrl,omitempty"`
 	Role                 string       `json:"role"`
 	ShareStatus          bool         `json:"shareStatus"`
+	FollowersVisibility  string       `json:"followersVisibility"`
+	FollowingVisibility  string       `json:"followingVisibility"`
+	ArtistsVisibility    string       `json:"artistsVisibility"`
 	IsMe                 bool         `json:"isMe"`
 	FollowersCount       int          `json:"followersCount"`
 	FollowingCount       int          `json:"followingCount"`
@@ -30,18 +33,58 @@ type UserProfileSummary struct {
 	LiveNow              *LiveSession `json:"liveNow,omitempty"`
 }
 
+type MiniProfileRef struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+}
+
 type UserProfileDetail struct {
 	UserProfileSummary
-	PublicPlaylists []CommunityPlaylist `json:"publicPlaylists"`
-	RecentUploads   []CommunityTrack    `json:"recentUploads"`
+	CanViewFollowers bool                `json:"canViewFollowers"`
+	CanViewFollowing bool                `json:"canViewFollowing"`
+	CanViewArtists   bool                `json:"canViewArtists"`
+	Followers        []MiniProfileRef    `json:"followers,omitempty"`
+	Following        []MiniProfileRef    `json:"following,omitempty"`
+	FollowedArtists  []FollowedArtist    `json:"followedArtists,omitempty"`
+	PublicPlaylists  []CommunityPlaylist `json:"publicPlaylists"`
+	RecentUploads    []CommunityTrack    `json:"recentUploads"`
 }
 
 type storedProfileRow struct {
-	displayName string
-	bio         string
-	avatarExt   string
-	shareStatus bool
-	updatedAt   int64
+	displayName  string
+	bio          string
+	avatarExt    string
+	shareStatus  bool
+	followersVis string
+	followingVis string
+	artistsVis   string
+	updatedAt    int64
+}
+
+func normalizeVisibility(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "friends", "mutual":
+		return "friends"
+	case "private":
+		return "private"
+	default:
+		return "public"
+	}
+}
+
+func canViewVisibility(vis string, isMe, isMutual bool) bool {
+	if isMe {
+		return true
+	}
+	switch normalizeVisibility(vis) {
+	case "private":
+		return false
+	case "friends":
+		return isMutual
+	default:
+		return true
+	}
 }
 
 func (s *Server) avatarsDir() string {
@@ -49,14 +92,22 @@ func (s *Server) avatarsDir() string {
 }
 
 func (s *Server) getStoredProfile(clientID string) storedProfileRow {
-	row := storedProfileRow{shareStatus: true}
+	row := storedProfileRow{
+		shareStatus:  true,
+		followersVis: "public",
+		followingVis: "public",
+		artistsVis:   "public",
+	}
 	var shareInt int
 	err := s.store.db.QueryRow(`
-		SELECT display_name, bio, avatar_ext, share_status, updated_at
+		SELECT display_name, bio, avatar_ext, share_status, followers_vis, following_vis, artists_vis, updated_at
 		FROM client_profiles WHERE client_id = ?`, clientID,
-	).Scan(&row.displayName, &row.bio, &row.avatarExt, &shareInt, &row.updatedAt)
+	).Scan(&row.displayName, &row.bio, &row.avatarExt, &shareInt, &row.followersVis, &row.followingVis, &row.artistsVis, &row.updatedAt)
 	if err == nil {
 		row.shareStatus = shareInt != 0
+		row.followersVis = normalizeVisibility(row.followersVis)
+		row.followingVis = normalizeVisibility(row.followingVis)
+		row.artistsVis = normalizeVisibility(row.artistsVis)
 	}
 	return row
 }
@@ -159,6 +210,9 @@ func (s *Server) buildUserSummary(targetID, viewerID string) (UserProfileSummary
 		AvatarURL:            avatarURL,
 		Role:                 role,
 		ShareStatus:          p.shareStatus,
+		FollowersVisibility:  p.followersVis,
+		FollowingVisibility:  p.followingVis,
+		ArtistsVisibility:    p.artistsVis,
 		IsMe:                 targetID == viewerID,
 		FollowersCount:       followers,
 		FollowingCount:       following,
@@ -186,9 +240,12 @@ func (s *Server) handleUpdateMyProfile(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	me := s.requestClientID(r)
 	var req struct {
-		DisplayName *string `json:"displayName"`
-		Bio         *string `json:"bio"`
-		ShareStatus *bool   `json:"shareStatus"`
+		DisplayName         *string `json:"displayName"`
+		Bio                 *string `json:"bio"`
+		ShareStatus         *bool   `json:"shareStatus"`
+		FollowersVisibility *string `json:"followersVisibility"`
+		FollowingVisibility *string `json:"followingVisibility"`
+		ArtistsVisibility   *string `json:"artistsVisibility"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -207,16 +264,31 @@ func (s *Server) handleUpdateMyProfile(w http.ResponseWriter, r *http.Request) {
 	if req.ShareStatus != nil {
 		nextShare = *req.ShareStatus
 	}
+	nextFollVis := cur.followersVis
+	if req.FollowersVisibility != nil {
+		nextFollVis = normalizeVisibility(*req.FollowersVisibility)
+	}
+	nextFingVis := cur.followingVis
+	if req.FollowingVisibility != nil {
+		nextFingVis = normalizeVisibility(*req.FollowingVisibility)
+	}
+	nextArtVis := cur.artistsVis
+	if req.ArtistsVisibility != nil {
+		nextArtVis = normalizeVisibility(*req.ArtistsVisibility)
+	}
 	now := time.Now().UnixMilli()
 	if _, err := s.store.db.Exec(`
-		INSERT INTO client_profiles (client_id, display_name, bio, avatar_ext, share_status, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO client_profiles (client_id, display_name, bio, avatar_ext, share_status, followers_vis, following_vis, artists_vis, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(client_id) DO UPDATE SET
 			display_name = excluded.display_name,
 			bio = excluded.bio,
 			share_status = excluded.share_status,
+			followers_vis = excluded.followers_vis,
+			following_vis = excluded.following_vis,
+			artists_vis = excluded.artists_vis,
 			updated_at = excluded.updated_at`,
-		me, nextName, nextBio, cur.avatarExt, boolToInt(nextShare), now,
+		me, nextName, nextBio, cur.avatarExt, boolToInt(nextShare), nextFollVis, nextFingVis, nextArtVis, now,
 	); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -398,8 +470,72 @@ func (s *Server) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	canViewFollowers := canViewVisibility(sum.FollowersVisibility, sum.IsMe, sum.IsMutual)
+	canViewFollowing := canViewVisibility(sum.FollowingVisibility, sum.IsMe, sum.IsMutual)
+	canViewArtists := canViewVisibility(sum.ArtistsVisibility, sum.IsMe, sum.IsMutual)
+
+	var followersList []MiniProfileRef
+	if canViewFollowers {
+		followersList = make([]MiniProfileRef, 0)
+		if rows, err := s.store.db.Query(`SELECT follower_id FROM client_follows WHERE following_id = ? ORDER BY created_at DESC`, targetID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var uid string
+				if err := rows.Scan(&uid); err == nil {
+					followersList = append(followersList, MiniProfileRef{
+						ID:          uid,
+						DisplayName: s.resolveDisplayName(uid),
+						AvatarURL:   s.collabAvatarURL(uid),
+					})
+				}
+			}
+		}
+	}
+
+	var followingList []MiniProfileRef
+	if canViewFollowing {
+		followingList = make([]MiniProfileRef, 0)
+		if rows, err := s.store.db.Query(`SELECT following_id FROM client_follows WHERE follower_id = ? ORDER BY created_at DESC`, targetID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var uid string
+				if err := rows.Scan(&uid); err == nil {
+					followingList = append(followingList, MiniProfileRef{
+						ID:          uid,
+						DisplayName: s.resolveDisplayName(uid),
+						AvatarURL:   s.collabAvatarURL(uid),
+					})
+				}
+			}
+		}
+	}
+
+	var artistsList []FollowedArtist
+	if canViewArtists {
+		artistsList = make([]FollowedArtist, 0)
+		if rows, err := s.store.db.Query(`
+			SELECT artist_id, artist_name, picture_url, created_at
+			FROM client_artist_follows
+			WHERE client_id = ?
+			ORDER BY created_at DESC`, targetID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var a FollowedArtist
+				if err := rows.Scan(&a.ArtistID, &a.Name, &a.PictureURL, &a.FollowedAt); err == nil {
+					artistsList = append(artistsList, a)
+				}
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, UserProfileDetail{
 		UserProfileSummary: sum,
+		CanViewFollowers:   canViewFollowers,
+		CanViewFollowing:   canViewFollowing,
+		CanViewArtists:     canViewArtists,
+		Followers:          followersList,
+		Following:          followingList,
+		FollowedArtists:    artistsList,
 		PublicPlaylists:    pubPlaylists,
 		RecentUploads:      recent,
 	})
