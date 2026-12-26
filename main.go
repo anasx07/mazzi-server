@@ -133,6 +133,15 @@ func main() {
 	mux.HandleFunc("GET /api/users/{id}", srv.requireAuth(srv.handleGetUserProfile))
 	mux.HandleFunc("POST /api/users/{id}/follow", srv.requireAuth(srv.handleFollowUser))
 	mux.HandleFunc("DELETE /api/users/{id}/follow", srv.requireAuth(srv.handleUnfollowUser))
+	mux.HandleFunc("GET /api/collab", srv.requireAuth(srv.handleListCollabPlaylists))
+	mux.HandleFunc("POST /api/collab", srv.requireAuth(srv.handleCreateCollabPlaylist))
+	mux.HandleFunc("GET /api/collab/{id}", srv.requireAuth(srv.handleGetCollabPlaylist))
+	mux.HandleFunc("PATCH /api/collab/{id}", srv.requireAuth(srv.handleUpdateCollabPlaylist))
+	mux.HandleFunc("DELETE /api/collab/{id}", srv.requireAuth(srv.handleDeleteCollabPlaylist))
+	mux.HandleFunc("POST /api/collab/{id}/members", srv.requireAuth(srv.handleAddCollabMember))
+	mux.HandleFunc("DELETE /api/collab/{id}/members/{uid}", srv.requireAuth(srv.handleRemoveCollabMember))
+	mux.HandleFunc("POST /api/collab/{id}/tracks", srv.requireAuth(srv.handleAddCollabTrack))
+	mux.HandleFunc("DELETE /api/collab/{id}/tracks/{trackId}", srv.requireAuth(srv.handleRemoveCollabTrack))
 	mux.HandleFunc("GET /api/community/feed", srv.requireAuth(srv.handleCommunityFeed))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
