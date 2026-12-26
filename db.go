@@ -135,6 +135,36 @@ CREATE TABLE IF NOT EXISTS client_follows (
 );
 
 CREATE INDEX IF NOT EXISTS idx_client_follows_following ON client_follows(following_id);
+
+CREATE TABLE IF NOT EXISTS collab_playlists (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	owner_id    TEXT NOT NULL,
+	is_public   INTEGER NOT NULL DEFAULT 0,
+	created_at  INTEGER NOT NULL DEFAULT 0,
+	updated_at  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS collab_members (
+	playlist_id TEXT NOT NULL,
+	client_id   TEXT NOT NULL,
+	added_at    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (playlist_id, client_id),
+	FOREIGN KEY(playlist_id) REFERENCES collab_playlists(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS collab_tracks (
+	row_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	playlist_id TEXT NOT NULL,
+	track_id    TEXT NOT NULL,
+	track_json  TEXT NOT NULL,
+	added_by    TEXT NOT NULL,
+	added_at    INTEGER NOT NULL DEFAULT 0,
+	FOREIGN KEY(playlist_id) REFERENCES collab_playlists(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_collab_tracks_pl ON collab_tracks(playlist_id, added_at ASC);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {

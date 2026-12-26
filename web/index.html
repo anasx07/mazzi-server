@@ -537,6 +537,11 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/users/{id}</td><td>Client / Admin</td><td>View member profile, public playlists &amp; recent uploads</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/users/{id}/follow</td><td>Client / Admin</td><td>Follow a member (mutual follow unlocks collab playlists)</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/users/{id}/follow</td><td>Client / Admin</td><td>Unfollow a member</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/collab</td><td>Client / Admin</td><td>List collaborative playlists (owned, invited, or public)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab</td><td>Client / Admin</td><td>Create a collaborative playlist (Private or Public)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab/{id}/members</td><td>Client / Admin</td><td>Invite a mutual follower as collaborator</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab/{id}/tracks</td><td>Client / Admin</td><td>Add a track (attributed to addedBy user)</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/collab/{id}/tracks/{trackId}</td><td>Client / Admin</td><td>Remove a track from a collaborative playlist</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
