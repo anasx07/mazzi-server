@@ -300,10 +300,15 @@ func (s *Server) handleAddCollabMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
+	already := s.isCollabMember(id, target)
 	_, _ = s.store.db.Exec(`
 		INSERT OR IGNORE INTO collab_members (playlist_id, client_id, added_at)
 		VALUES (?, ?, ?)`, id, target, now,
 	)
+	if !already {
+		actorName := s.resolveDisplayName(me)
+		s.createNotification(target, me, "collab_invite", id, actorName+` invited you to collaborate on "`+cur.Name+`"`)
+	}
 	_, _ = s.store.db.Exec(`UPDATE collab_playlists SET updated_at = ? WHERE id = ?`, now, id)
 	dto, _ := s.loadCollabDTO(id, me, true)
 	writeJSON(w, http.StatusOK, dto)

@@ -165,6 +165,19 @@ CREATE TABLE IF NOT EXISTS collab_tracks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_collab_tracks_pl ON collab_tracks(playlist_id, added_at ASC);
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	recipient_id TEXT NOT NULL,
+	actor_id     TEXT NOT NULL,
+	notif_type   TEXT NOT NULL,
+	ref_id       TEXT NOT NULL DEFAULT '',
+	message      TEXT NOT NULL,
+	is_read      INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, is_read, created_at DESC);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {
