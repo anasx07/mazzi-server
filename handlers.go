@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const serverVersion = "0.9.0"
+const serverVersion = "0.9.1"
 
 type Server struct {
 	store      *Store
