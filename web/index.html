@@ -377,7 +377,10 @@
                 <p class="muted">Export or restore your synced playlists and liked tracks JSON snapshot.</p>
                 <div class="row-2">
                   <button id="backupBtn" type="button" class="btn btn-ghost">Download Backup JSON</button>
-                  <label class="btn btn-ghost file-btn">
+                  <a href="/api/backup/db" class="btn btn-primary" style="text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center">Download SQLite DB</a>
+                </div>
+                <div class="row-2" style="margin-top:8px">
+                  <label class="btn btn-ghost file-btn" style="grid-column:1 / -1">
                     Restore JSON
                     <input id="restoreFile" type="file" accept="application/json" hidden />
                   </label>
@@ -439,6 +442,7 @@
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup</td><td>Admin</td><td>Download library &amp; index JSON backup</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup/db</td><td>Admin</td><td>Download full SQLite DB snapshot (clients, taste, all libraries)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/update/check</td><td>Admin</td><td>Check GitHub Releases for newer version</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/update/apply</td><td>Admin</td><td>Download, verify SHA-256, swap binary &amp; restart</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/clients</td><td>Admin</td><td>List device clients with traffic &amp; status</td></tr>

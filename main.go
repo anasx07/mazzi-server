@@ -132,6 +132,7 @@ func main() {
 	mux.HandleFunc("POST /api/update/apply", srv.requireAdmin(srv.handleApplyUpdate))
 	mux.HandleFunc("GET /api/metrics", srv.requireAdmin(srv.handleMetrics))
 	mux.HandleFunc("GET /api/backup", srv.requireAdmin(srv.handleBackup))
+	mux.HandleFunc("GET /api/backup/db", srv.requireAdmin(srv.handleBackupDB))
 	mux.HandleFunc("POST /api/backup/restore", srv.requireAdmin(srv.handleRestoreBackup))
 	mux.HandleFunc("GET /api/clients", srv.requireAdmin(srv.handleListClients))
 	mux.HandleFunc("POST /api/clients", srv.requireAdmin(srv.handleCreateClient))
