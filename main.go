@@ -125,6 +125,14 @@ func main() {
 	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
 	mux.HandleFunc("GET /api/charts/morocco", srv.requireAuth(srv.handleMoroccoChart))
 	mux.HandleFunc("GET /api/me/stats", srv.requireAuth(srv.handleMyStats))
+	mux.HandleFunc("GET /api/me/profile", srv.requireAuth(srv.handleGetMyProfile))
+	mux.HandleFunc("PUT /api/me/profile", srv.requireAuth(srv.handleUpdateMyProfile))
+	mux.HandleFunc("POST /api/me/avatar", srv.requireAuth(srv.handleUploadAvatar))
+	mux.HandleFunc("GET /api/avatars/{id}", srv.handleGetAvatar)
+	mux.HandleFunc("GET /api/users", srv.requireAuth(srv.handleListUsers))
+	mux.HandleFunc("GET /api/users/{id}", srv.requireAuth(srv.handleGetUserProfile))
+	mux.HandleFunc("POST /api/users/{id}/follow", srv.requireAuth(srv.handleFollowUser))
+	mux.HandleFunc("DELETE /api/users/{id}/follow", srv.requireAuth(srv.handleUnfollowUser))
 	mux.HandleFunc("GET /api/community/feed", srv.requireAuth(srv.handleCommunityFeed))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.

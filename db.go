@@ -117,6 +117,24 @@ CREATE TABLE IF NOT EXISTS client_daily_stats (
 );
 
 CREATE INDEX IF NOT EXISTS idx_client_daily_stats_day ON client_daily_stats(day_ymd DESC);
+
+CREATE TABLE IF NOT EXISTS client_profiles (
+	client_id    TEXT PRIMARY KEY,
+	display_name TEXT NOT NULL DEFAULT '',
+	bio          TEXT NOT NULL DEFAULT '',
+	avatar_ext   TEXT NOT NULL DEFAULT '',
+	share_status INTEGER NOT NULL DEFAULT 1,
+	updated_at   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS client_follows (
+	follower_id  TEXT NOT NULL,
+	following_id TEXT NOT NULL,
+	created_at   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (follower_id, following_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_client_follows_following ON client_follows(following_id);
 `
 
 func OpenDatabase(dataDir string) (*sql.DB, error) {

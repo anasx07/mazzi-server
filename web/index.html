@@ -530,6 +530,13 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/charts/morocco</td><td>Client / Admin</td><td>Sub-5ms cached Morocco Top 15 (Apple RSS rank + Deezer metadata)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/stats</td><td>Client / Admin</td><td>Personal listening stats, top 10 tracks/artists, streak, contributions &amp; quota (?range=7d|30d|all)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/community/feed</td><td>Client / Admin</td><td>Most played tracks, fresh uploads &amp; public playlists across Friends &amp; Family</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/profile</td><td>Client / Admin</td><td>Get own display name, bio, avatar &amp; follow counts</td></tr>
+                    <tr><td><span class="method put">PUT</span></td><td class="mono">/api/me/profile</td><td>Client / Admin</td><td>Update own display name, bio &amp; shareStatus toggle</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/me/avatar</td><td>Client / Admin</td><td>Upload profile avatar (JPG/PNG/WebP, max 2 MB)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/users</td><td>Client / Admin</td><td>List Friends &amp; Family profiles with follow/mutual status</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/users/{id}</td><td>Client / Admin</td><td>View member profile, public playlists &amp; recent uploads</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/users/{id}/follow</td><td>Client / Admin</td><td>Follow a member (mutual follow unlocks collab playlists)</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/users/{id}/follow</td><td>Client / Admin</td><td>Unfollow a member</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
