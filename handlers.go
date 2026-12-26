@@ -232,7 +232,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.store.GetLibrary())
+	writeJSON(w, http.StatusOK, s.store.GetLibraryForClient(s.requestClientID(r)))
 }
 
 func (s *Server) handleSaveLibrary(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +243,7 @@ func (s *Server) handleSaveLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
 		return
 	}
-	if err := s.store.SaveLibrary(lib); err != nil {
+	if err := s.store.SaveLibraryForClient(s.requestClientID(r), lib); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save library: "+err.Error())
 		return
 	}
