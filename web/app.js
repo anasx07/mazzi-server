@@ -493,6 +493,8 @@
     }
   }
 
+  let expandedClientId = null;
+
   async function loadClients() {
     try {
       const data = await apiFetch("/api/clients");
@@ -503,22 +505,191 @@
     }
   }
 
+  function makeInviteCode(c) {
+    const payload = JSON.stringify({ u: window.location.origin, t: c.token, n: c.name });
+    const encoded = btoa(unescape(encodeURIComponent(payload)))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    return `mazzi:${encoded}`;
+  }
+
+  function openEditClientModal(c) {
+    document.getElementById("editClientId").value = c.id;
+    document.getElementById("editClientTitle").textContent = `Edit ${c.name}`;
+    document.getElementById("editClientName").value = c.name || "";
+    document.getElementById("editClientRole").value = c.role || "friend";
+    document.getElementById("editClientMaxDev").value = String(c.maxDevices ?? 3);
+    document.getElementById("editClientLimitGB").value = c.monthlyLimitBytes ? String((c.monthlyLimitBytes / (1024 ** 3)).toFixed(1)) : "0";
+    document.getElementById("editClientExpiry").value = c.expiresAt ? new Date(c.expiresAt).toISOString().slice(0, 10) : "";
+    document.getElementById("editClientNote").value = c.note || "";
+    document.getElementById("editClientAllowUpload").checked = c.allowUpload !== false;
+    document.getElementById("clientEditModal").hidden = false;
+  }
+
+  function closeEditClientModal() {
+    document.getElementById("clientEditModal").hidden = true;
+  }
+
+  async function renderClientDetailRow(clientId, container) {
+    container.innerHTML = `<div class="muted">Loading devices &amp; 14-day stats...</div>`;
+    try {
+      const data = await apiFetch(`/api/clients/${encodeURIComponent(clientId)}/details`);
+      const devices = data.devices || [];
+      const stats = data.dailyStats || [];
+      const c = data.client || {};
+
+      const grid = document.createElement("div");
+      grid.className = "detail-grid";
+
+      // Left: Devices list
+      const devBox = document.createElement("div");
+      const devHead = document.createElement("div");
+      devHead.style.cssText = "font-size:12px;font-weight:700;margin-bottom:8px;color:var(--text)";
+      devHead.textContent = `Registered Devices (${devices.length}${c.maxDevices > 0 ? " / " + c.maxDevices : ""})`;
+      devBox.appendChild(devHead);
+
+      if (!devices.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "No devices have connected with this token yet.";
+        devBox.appendChild(empty);
+      } else {
+        for (const d of devices) {
+          const card = document.createElement("div");
+          card.className = `device-card${d.blocked ? " blocked" : ""}`;
+          const info = document.createElement("div");
+          const title = document.createElement("div");
+          title.style.cssText = "font-weight:600;font-size:12px";
+          title.textContent = `${d.deviceName || d.deviceId}${d.blocked ? " (Blocked)" : ""}`;
+          const sub = document.createElement("div");
+          sub.className = "track-artist-cell mono";
+          sub.textContent = `${d.deviceOs || "Unknown"} · ${d.appVersion ? "v" + d.appVersion + " · " : ""}${d.lastIp || "—"} · ${formatBytes(d.bytesUsed || 0)} · ${formatRelative(d.lastSeenAt)}`;
+          info.append(title, sub);
+
+          const btns = document.createElement("div");
+          btns.className = "actions-cell";
+          const blkBtn = document.createElement("button");
+          blkBtn.className = d.blocked ? "btn btn-primary" : "btn btn-ghost";
+          blkBtn.textContent = d.blocked ? "Unblock" : "Block";
+          blkBtn.onclick = async () => {
+            try {
+              await apiFetch(`/api/clients/${encodeURIComponent(clientId)}/devices/${encodeURIComponent(d.deviceId)}/block`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ blocked: !d.blocked }),
+              });
+              showToast(`Device ${d.blocked ? "unblocked" : "blocked"}`);
+              await loadClients();
+            } catch (e) { showToast(e.message); }
+          };
+          const rmBtn = document.createElement("button");
+          rmBtn.className = "btn btn-danger";
+          rmBtn.textContent = "Remove";
+          rmBtn.onclick = async () => {
+            if (!confirm(`Remove device "${d.deviceName}"?`)) return;
+            try {
+              await apiFetch(`/api/clients/${encodeURIComponent(clientId)}/devices/${encodeURIComponent(d.deviceId)}`, { method: "DELETE" });
+              showToast("Device removed");
+              await loadClients();
+            } catch (e) { showToast(e.message); }
+          };
+          btns.append(blkBtn, rmBtn);
+          card.append(info, btns);
+          devBox.appendChild(card);
+        }
+      }
+
+      // Right: 14-day sparkline & summary
+      const statBox = document.createElement("div");
+      const statHead = document.createElement("div");
+      statHead.style.cssText = "font-size:12px;font-weight:700;margin-bottom:8px;color:var(--text)";
+      statHead.textContent = "14-Day Activity (Blue: Stream · Green: Upload)";
+      statBox.appendChild(statHead);
+
+      const spark = document.createElement("div");
+      spark.className = "sparkline";
+      const maxVal = Math.max(1, ...stats.map((s) => Math.max(s.bytesDown || 0, s.bytesUp || 0)));
+      if (!stats.length) {
+        spark.innerHTML = `<div class="muted" style="margin:auto">No daily traffic yet.</div>`;
+      } else {
+        for (const s of stats) {
+          const col = document.createElement("div");
+          col.className = "spark-col";
+          col.title = `${s.day}: ↓ ${formatBytes(s.bytesDown || 0)} · ↑ ${formatBytes(s.bytesUp || 0)} · ${s.plays || 0} plays`;
+          const bar = document.createElement("div");
+          bar.className = "spark-bar";
+          bar.style.height = `${Math.max(4, Math.round(((s.bytesDown || 0) / maxVal) * 52))}px`;
+          col.appendChild(bar);
+          if ((s.bytesUp || 0) > 0) {
+            const up = document.createElement("div");
+            up.className = "spark-bar up";
+            up.style.height = `${Math.max(3, Math.round(((s.bytesUp || 0) / maxVal) * 28))}px`;
+            col.appendChild(up);
+          }
+          spark.appendChild(col);
+        }
+      }
+      statBox.appendChild(spark);
+
+      const meta = document.createElement("div");
+      meta.className = "track-artist-cell mono";
+      meta.style.marginTop = "8px";
+      meta.textContent = `Distinct IPs (24h): ${c.distinctIps24h || 0} · Total Plays: ${c.playsTotal || 0} · Helped Friends: ${c.helpedPlays || 0}×`;
+      statBox.appendChild(meta);
+
+      grid.append(devBox, statBox);
+      container.innerHTML = "";
+      container.appendChild(grid);
+    } catch (e) {
+      container.innerHTML = `<div class="muted">Failed to load details: ${e.message}</div>`;
+    }
+  }
+
   function renderClients() {
-    const enabledCount = allClients.filter((c) => c.enabled).length;
-    const totalBytes = allClients.reduce((s, c) => s + (c.bytesUsed || 0), 0);
-    document.getElementById("clTotal").textContent = String(allClients.length);
-    document.getElementById("clEnabled").textContent = String(enabledCount);
-    document.getElementById("clDisabled").textContent = String(allClients.length - enabledCount);
-    document.getElementById("clTraffic").textContent = formatBytes(totalBytes);
+    const liveCount = allClients.reduce((s, c) => s + ((c.liveNow && c.liveNow.length) ? c.liveNow.length : 0), 0);
+    const totalDevices = allClients.reduce((s, c) => s + (c.activeDevices || 0), 0);
+    const monthBytes = allClients.reduce((s, c) => s + (c.monthlyBytesUsed || 0), 0);
+    const topContrib = [...allClients]
+      .filter((c) => (c.tracksUploaded || 0) > 0)
+      .sort((a, b) => (b.tracksUploaded || 0) - (a.tracksUploaded || 0))[0];
+
+    document.getElementById("clLive").textContent = String(liveCount);
+    document.getElementById("clDevices").textContent = String(totalDevices);
+    document.getElementById("clMonthTraffic").textContent = formatBytes(monthBytes);
+    document.getElementById("clTopContrib").textContent = topContrib ? `${topContrib.name} (${topContrib.tracksUploaded})` : "—";
+
+    const alertsBanner = document.getElementById("clAlertsBanner");
+    const alerts = [];
+    let hasHigh = false;
+    for (const c of allClients) {
+      if (c.riskReasons && c.riskReasons.length) {
+        if (c.riskLevel === "high") hasHigh = true;
+        alerts.push(`${c.riskLevel === "high" ? "🚨" : "⚠️"} ${c.name}: ${c.riskReasons.join(" · ")}`);
+      }
+    }
+    if (alerts.length) {
+      alertsBanner.hidden = false;
+      alertsBanner.className = `alerts-banner${hasHigh ? " high" : ""}`;
+      alertsBanner.innerHTML = "";
+      for (const a of alerts) {
+        const div = document.createElement("div");
+        div.textContent = a;
+        alertsBanner.appendChild(div);
+      }
+    } else {
+      alertsBanner.hidden = true;
+    }
 
     if (!allClients.length) {
-      clientsTbody.innerHTML = `<tr><td colspan="6" class="empty">No device clients yet. Add one above to issue a scoped token.</td></tr>`;
+      clientsTbody.innerHTML = `<tr><td colspan="7" class="empty">No members yet. Add a friend or family member above to issue their token.</td></tr>`;
       return;
     }
     clientsTbody.innerHTML = "";
     for (const c of allClients) {
       const tr = document.createElement("tr");
 
+      // Enabled toggle
       const tdEn = document.createElement("td");
       const label = document.createElement("label");
       label.className = "switch";
@@ -544,22 +715,91 @@
       label.append(chk, slider);
       tdEn.append(label);
 
+      // Member name + role + live + risk badges
       const tdName = document.createElement("td");
-      tdName.innerHTML = `<div class="track-title-cell"></div><div class="track-artist-cell mono"></div>`;
-      tdName.querySelector(".track-title-cell").textContent = c.name;
-      tdName.querySelector(".track-artist-cell").textContent = c.id;
+      const nameRow = document.createElement("div");
+      nameRow.className = "member-name-row";
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "track-title-cell";
+      nameSpan.textContent = c.name;
+      const rolePill = document.createElement("span");
+      rolePill.className = `pill ${c.role || "friend"}`;
+      rolePill.textContent = c.role || "friend";
+      nameRow.append(nameSpan, rolePill);
 
-      const tdTok = document.createElement("td");
-      tdTok.className = "mono";
-      tdTok.textContent = c.token ? `${c.token.slice(0, 10)}…${c.token.slice(-4)}` : "—";
+      if (c.liveNow && c.liveNow.length) {
+        const lp = document.createElement("span");
+        lp.className = "pill live";
+        lp.title = `${c.liveNow[0].deviceName}: ${c.liveNow[0].artist} - ${c.liveNow[0].title}`;
+        lp.innerHTML = `<span class="live-dot"></span>Live`;
+        nameRow.appendChild(lp);
+      }
+      if (c.riskLevel === "high" || c.riskLevel === "warn") {
+        const rp = document.createElement("span");
+        rp.className = `pill risk-${c.riskLevel}`;
+        rp.title = (c.riskReasons || []).join("\n");
+        rp.textContent = c.riskLevel === "high" ? "Shared?" : "Alert";
+        nameRow.appendChild(rp);
+      }
+      const subRow = document.createElement("div");
+      subRow.className = "track-artist-cell mono";
+      subRow.textContent = c.liveNow && c.liveNow.length
+        ? `Playing: ${c.liveNow[0].title} (${c.liveNow[0].deviceName})`
+        : `${c.token ? c.token.slice(0, 8) + "…" + c.token.slice(-4) : ""}${c.note ? " · " + c.note : ""}`;
+      tdName.append(nameRow, subRow);
 
+      // Devices count
+      const tdDev = document.createElement("td");
+      const devBtn = document.createElement("button");
+      devBtn.type = "button";
+      devBtn.className = "btn btn-ghost";
+      devBtn.style.padding = "4px 10px";
+      devBtn.textContent = `${c.activeDevices || 0} / ${c.maxDevices > 0 ? c.maxDevices : "∞"}`;
+      devBtn.title = "View registered devices & 14-day stats";
+      devBtn.onclick = () => {
+        expandedClientId = expandedClientId === c.id ? null : c.id;
+        renderClients();
+      };
+      tdDev.appendChild(devBtn);
+
+      // Contribution
+      const tdContrib = document.createElement("td");
+      const conMain = document.createElement("div");
+      conMain.className = "mono";
+      conMain.style.fontSize = "12px";
+      conMain.textContent = `↑ ${c.tracksUploaded || 0} songs · ${formatBytes(c.bytesUploaded || 0)}`;
+      const conSub = document.createElement("div");
+      conSub.className = "track-artist-cell";
+      conSub.textContent = `Helped ${c.helpedPlays || 0}× · ${c.balanceBadge || "new"}`;
+      tdContrib.append(conMain, conSub);
+
+      // Consumption
+      const tdCons = document.createElement("td");
+      const consMain = document.createElement("div");
+      consMain.className = "mono";
+      consMain.style.fontSize = "12px";
+      consMain.textContent = `↓ ${formatBytes(c.monthlyBytesUsed || 0)}${c.monthlyLimitBytes > 0 ? " / " + formatBytes(c.monthlyLimitBytes) : ""}`;
+      const consSub = document.createElement("div");
+      consSub.className = "track-artist-cell mono";
+      consSub.textContent = `Total: ${formatBytes(c.bytesUsed || 0)}`;
+      tdCons.append(consMain);
+      if (c.monthlyLimitBytes > 0) {
+        const pct = Math.min(100, Math.round(((c.monthlyBytesUsed || 0) / c.monthlyLimitBytes) * 100));
+        const bar = document.createElement("div");
+        bar.className = "quota-bar";
+        const fill = document.createElement("div");
+        fill.className = `quota-fill${pct >= 95 ? " high" : pct >= 75 ? " warn" : ""}`;
+        fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        tdCons.appendChild(bar);
+      }
+      tdCons.appendChild(consSub);
+
+      // Last seen
       const tdUsed = document.createElement("td");
       tdUsed.textContent = formatRelative(c.lastUsedAt);
 
-      const tdTraffic = document.createElement("td");
-      tdTraffic.className = "mono";
-      tdTraffic.textContent = formatBytes(c.bytesUsed || 0);
-
+      // Actions
       const tdAct = document.createElement("td");
       tdAct.className = "right";
       const wrap = document.createElement("div");
@@ -567,57 +807,63 @@
 
       const inviteBtn = document.createElement("button");
       inviteBtn.className = "btn btn-primary";
-      inviteBtn.textContent = "Copy Invite";
+      inviteBtn.textContent = "Invite";
+      inviteBtn.title = "Copy mazzi:... invite code";
       inviteBtn.onclick = async () => {
-        const payload = JSON.stringify({
-          u: window.location.origin,
-          t: c.token,
-          n: c.name,
-        });
-        const encoded = btoa(unescape(encodeURIComponent(payload)))
-          .replace(/\+/g, "-")
-          .replace(/\//g, "_")
-          .replace(/=+$/, "");
-        const inviteCode = `mazzi:${encoded}`;
+        const code = makeInviteCode(c);
         try {
-          await navigator.clipboard.writeText(inviteCode);
+          await navigator.clipboard.writeText(code);
           showToast(`Invite code copied for ${c.name}`);
         } catch {
-          showToast(inviteCode);
+          showToast(code);
         }
       };
 
-      const copyBtn = document.createElement("button");
-      copyBtn.className = "btn btn-ghost";
-      copyBtn.textContent = "Copy Token";
-      copyBtn.onclick = async () => {
+      const editBtn = document.createElement("button");
+      editBtn.className = "btn btn-ghost";
+      editBtn.textContent = "Edit";
+      editBtn.onclick = () => openEditClientModal(c);
+
+      const rotateBtn = document.createElement("button");
+      rotateBtn.className = "btn btn-ghost";
+      rotateBtn.textContent = "Rotate";
+      rotateBtn.title = "Issue new token while keeping playlists & history";
+      rotateBtn.onclick = async () => {
+        if (!confirm(`Rotate token for "${c.name}"? Old token will stop working immediately (playlists & history stay safe).`)) return;
         try {
-          await navigator.clipboard.writeText(c.token);
-          showToast(`Copied token for ${c.name}`);
-        } catch {
-          showToast(c.token);
-        }
+          await apiFetch(`/api/clients/${encodeURIComponent(c.id)}/rotate`, { method: "POST" });
+          showToast(`Token rotated for ${c.name}`);
+          await loadClients();
+        } catch (e) { showToast(e.message); }
       };
-      wrap.appendChild(inviteBtn);
 
       const delBtn = document.createElement("button");
       delBtn.className = "btn btn-danger";
       delBtn.textContent = "Delete";
       delBtn.onclick = async () => {
-        if (!confirm(`Delete client "${c.name}"?`)) return;
+        if (!confirm(`Delete member "${c.name}" and all their devices?`)) return;
         try {
           await apiFetch(`/api/clients/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          if (expandedClientId === c.id) expandedClientId = null;
           showToast(`Deleted "${c.name}"`);
           await loadClients();
-        } catch (e) {
-          showToast(e.message);
-        }
+        } catch (e) { showToast(e.message); }
       };
 
-      wrap.append(copyBtn, delBtn);
+      wrap.append(inviteBtn, editBtn, rotateBtn, delBtn);
       tdAct.append(wrap);
-      tr.append(tdEn, tdName, tdTok, tdUsed, tdTraffic, tdAct);
+      tr.append(tdEn, tdName, tdDev, tdContrib, tdCons, tdUsed, tdAct);
       clientsTbody.appendChild(tr);
+
+      if (expandedClientId === c.id) {
+        const dtr = document.createElement("tr");
+        dtr.className = "detail-row";
+        const dtd = document.createElement("td");
+        dtd.colSpan = 7;
+        dtr.appendChild(dtd);
+        clientsTbody.appendChild(dtr);
+        void renderClientDetailRow(c.id, dtd);
+      }
     }
   }
 
@@ -739,17 +985,53 @@
     e.preventDefault();
     const name = newClientName.value.trim();
     if (!name) return;
+    const role = document.getElementById("newClientRole").value;
+    const maxDevices = parseInt(document.getElementById("newClientMaxDev").value, 10);
     try {
       const c = await apiFetch("/api/clients", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({
+          name,
+          role,
+          maxDevices: Number.isNaN(maxDevices) ? 3 : maxDevices,
+        }),
       });
       newClientName.value = "";
-      showToast(`Created client "${c.name}"`);
+      showToast(`Added "${c.name}" (${c.role})`);
       await loadClients();
     } catch (err) {
       showToast(`Create failed: ${err.message}`);
+    }
+  };
+
+  document.getElementById("closeEditModalBtn").onclick = closeEditClientModal;
+  document.getElementById("cancelEditModalBtn").onclick = closeEditClientModal;
+  document.getElementById("editClientForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("editClientId").value;
+    const limitGB = parseFloat(document.getElementById("editClientLimitGB").value) || 0;
+    const expDate = document.getElementById("editClientExpiry").value;
+    const maxDev = parseInt(document.getElementById("editClientMaxDev").value, 10);
+    try {
+      await apiFetch(`/api/clients/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("editClientName").value.trim(),
+          role: document.getElementById("editClientRole").value,
+          note: document.getElementById("editClientNote").value.trim(),
+          maxDevices: Number.isNaN(maxDev) ? 3 : maxDev,
+          monthlyLimitBytes: Math.round(limitGB * (1024 ** 3)),
+          expiresAt: expDate ? new Date(`${expDate}T23:59:59Z`).getTime() : 0,
+          allowUpload: document.getElementById("editClientAllowUpload").checked,
+        }),
+      });
+      closeEditClientModal();
+      showToast("Member settings saved");
+      await loadClients();
+    } catch (err) {
+      showToast(`Save failed: ${err.message}`);
     }
   };
 
@@ -893,6 +1175,9 @@
       void loadJobs();
       if (logAutoRefresh.checked && !document.getElementById("view-logs").hidden) {
         void loadLogs();
+      }
+      if (!document.getElementById("view-clients").hidden) {
+        void loadClients();
       }
     }
   }, 4000);
