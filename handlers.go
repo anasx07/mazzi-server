@@ -323,17 +323,24 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 
 	fileName := fmt.Sprintf("%s [%s]%s", sanitizeFilename(rawArtist+" - "+rawTitle), safeID, ext)
 	destPath := filepath.Join(s.store.TracksDir(), fileName)
+	tmpPath := filepath.Join(s.store.TracksDir(), "."+fileName+".tmp")
 
-	dst, err := os.Create(destPath)
+	dst, err := os.Create(tmpPath)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to create file: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to create temp file: "+err.Error())
 		return
 	}
 	written, err := io.Copy(dst, file)
+	syncErr := dst.Sync()
 	closeErr := dst.Close()
-	if err != nil || closeErr != nil {
-		_ = os.Remove(destPath)
+	if err != nil || syncErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
 		writeError(w, http.StatusInternalServerError, "failed to write audio file")
+		return
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		writeError(w, http.StatusInternalServerError, "failed to finalize audio file")
 		return
 	}
 
@@ -439,7 +446,7 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 	var clientBytes int64
 
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	cw := &countingResponseWriter{
 		ResponseWriter: w,
 		onWrite: func(n int64) {
