@@ -150,6 +150,7 @@ func main() {
 	mux.HandleFunc("POST /api/collab/{id}/tracks", srv.requireAuth(srv.handleAddCollabTrack))
 	mux.HandleFunc("DELETE /api/collab/{id}/tracks/{trackId}", srv.requireAuth(srv.handleRemoveCollabTrack))
 	mux.HandleFunc("GET /api/community/feed", srv.requireAuth(srv.handleCommunityFeed))
+	mux.HandleFunc("POST /api/playlists/{ownerId}/{playlistId}/like", srv.requireAuth(srv.handleTogglePlaylistLike))
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))

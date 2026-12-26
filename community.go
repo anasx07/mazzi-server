@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 type CommunityTrack struct {
@@ -32,6 +33,8 @@ type CommunityPlaylist struct {
 	CoverURL    *string         `json:"coverUrl"`
 	SourceType  string          `json:"sourceType"`
 	TrackCount  int             `json:"trackCount"`
+	LikesCount  int             `json:"likesCount"`
+	IsLiked     bool            `json:"isLiked"`
 	Tracks      []TrackMetadata `json:"tracks"`
 	ImportedAt  uint64          `json:"importedAt"`
 }
@@ -124,6 +127,23 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 		recentlyAdded = recentlyAdded[:10]
 	}
 
+	// Load playlist like counts & current client's likes
+	likeCounts := make(map[string]int)
+	myLikes := make(map[string]bool)
+	if rows, err := s.store.db.Query(`SELECT client_id, owner_id, playlist_id FROM playlist_likes`); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var cid, oid, pid string
+			if err := rows.Scan(&cid, &oid, &pid); err == nil {
+				key := oid + "::" + pid
+				likeCounts[key]++
+				if cid == myClientID {
+					myLikes[key] = true
+				}
+			}
+		}
+	}
+
 	// Community Public Playlists (from all clients' libraries; nil isPublic defaults to true)
 	publicPlaylists := make([]CommunityPlaylist, 0)
 	if rows, err := s.store.db.Query(`SELECT key, value_json FROM library_kv`); err == nil {
@@ -157,6 +177,7 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 				if (cover == nil || *cover == "") && pl.Tracks[0].CoverURL != nil {
 					cover = pl.Tracks[0].CoverURL
 				}
+				likeKey := ownerID + "::" + pl.ID
 				publicPlaylists = append(publicPlaylists, CommunityPlaylist{
 					ID:          pl.ID,
 					Name:        pl.Name,
@@ -167,6 +188,8 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 					CoverURL:    cover,
 					SourceType:  pl.SourceType,
 					TrackCount:  len(pl.Tracks),
+					LikesCount:  likeCounts[likeKey],
+					IsLiked:     myLikes[likeKey],
 					Tracks:      pl.Tracks,
 					ImportedAt:  pl.ImportedAt,
 				})
@@ -174,18 +197,64 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Slice(publicPlaylists, func(i, j int) bool {
+		if publicPlaylists[i].LikesCount != publicPlaylists[j].LikesCount {
+			return publicPlaylists[i].LikesCount > publicPlaylists[j].LikesCount
+		}
 		if publicPlaylists[i].TrackCount != publicPlaylists[j].TrackCount {
 			return publicPlaylists[i].TrackCount > publicPlaylists[j].TrackCount
 		}
 		return publicPlaylists[i].ImportedAt > publicPlaylists[j].ImportedAt
 	})
-	if len(publicPlaylists) > 15 {
-		publicPlaylists = publicPlaylists[:15]
+	if len(publicPlaylists) > 50 {
+		publicPlaylists = publicPlaylists[:50]
 	}
 
 	writeJSON(w, http.StatusOK, CommunityFeedResponse{
 		MostPlayed:      mostPlayed,
 		RecentlyAdded:   recentlyAdded,
 		PublicPlaylists: publicPlaylists,
+	})
+}
+
+func (s *Server) handleTogglePlaylistLike(w http.ResponseWriter, r *http.Request) {
+	myClientID := s.requestClientID(r)
+	ownerID := strings.TrimSpace(r.PathValue("ownerId"))
+	playlistID := strings.TrimSpace(r.PathValue("playlistId"))
+	if ownerID == "" || playlistID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ownerId and playlistId are required"})
+		return
+	}
+
+	var exists int
+	err := s.store.db.QueryRow(
+		`SELECT 1 FROM playlist_likes WHERE client_id = ? AND owner_id = ? AND playlist_id = ?`,
+		myClientID, ownerID, playlistID,
+	).Scan(&exists)
+
+	liked := false
+	if err == nil {
+		_, _ = s.store.db.Exec(
+			`DELETE FROM playlist_likes WHERE client_id = ? AND owner_id = ? AND playlist_id = ?`,
+			myClientID, ownerID, playlistID,
+		)
+	} else {
+		_, _ = s.store.db.Exec(
+			`INSERT OR IGNORE INTO playlist_likes (client_id, owner_id, playlist_id, created_at) VALUES (?, ?, ?, ?)`,
+			myClientID, ownerID, playlistID, time.Now().UnixMilli(),
+		)
+		liked = true
+	}
+
+	var likesCount int
+	_ = s.store.db.QueryRow(
+		`SELECT COUNT(*) FROM playlist_likes WHERE owner_id = ? AND playlist_id = ?`,
+		ownerID, playlistID,
+	).Scan(&likesCount)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ownerId":    ownerID,
+		"playlistId": playlistID,
+		"liked":      liked,
+		"likesCount": likesCount,
 	})
 }
