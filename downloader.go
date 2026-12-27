@@ -244,80 +244,99 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 		audioQualityArg = "0"
 	}
 
-	args := append([]string{}, tools.YtDlpPrefixArgs...)
-	args = append(args,
-		searchTarget,
-		"--no-playlist",
-		"--extract-audio",
-		"--audio-format", preset.Format,
-		"--audio-quality", audioQualityArg,
-		"--embed-metadata",
-		"--embed-thumbnail",
-		"--convert-thumbnails", "jpg",
-		"--newline",
-		"--progress",
-		"--no-warnings",
-		"-o", outTemplate,
-	)
+	runOnce := func(extractorArgs string) (error, string) {
+		args := append([]string{}, tools.YtDlpPrefixArgs...)
+		args = append(args, searchTarget)
+		if extractorArgs != "" {
+			args = append(args, "--extractor-args", extractorArgs)
+		}
+		if preset.Format == "m4a" {
+			// Prefer native M4A/AAC stream (avoids slow re-encode) and move moov atom to front for instant streaming
+			args = append(args,
+				"-f", "bestaudio[ext=m4a]/bestaudio",
+				"--postprocessor-args", "ffmpeg:-movflags +faststart",
+			)
+		}
+		args = append(args,
+			"--encoding", "utf-8",
+			"--no-playlist",
+			"--extract-audio",
+			"--audio-format", preset.Format,
+			"--audio-quality", audioQualityArg,
+			"--embed-metadata",
+			"--embed-thumbnail",
+			"--convert-thumbnails", "jpg",
+			"--newline",
+			"--progress",
+			"--no-warnings",
+			"-o", outTemplate,
+		)
 
-	cmd := exec.Command(tools.YtDlpProgram, args...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		job.Status = "error"
-		job.Message = fmt.Sprintf("stdout pipe error: %v", err)
-		m.setJob(job)
-		return
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		job.Status = "error"
-		job.Message = fmt.Sprintf("stderr pipe error: %v", err)
-		m.setJob(job)
-		return
+		cmd := exec.Command(tools.YtDlpProgram, args...)
+		cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return fmt.Errorf("stdout pipe error: %v", err), ""
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return fmt.Errorf("stderr pipe error: %v", err), ""
+		}
+
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("failed to start yt-dlp: %v", err), ""
+		}
+
+		var stderrLine string
+		var wg sync.WaitGroup
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			sc := bufio.NewScanner(stdout)
+			for sc.Scan() {
+				line := sc.Text()
+				if pct, ok := parseYtPercent(line); ok {
+					job.Status = "downloading"
+					job.Percent = pct
+					job.Message = fmt.Sprintf("Downloading %.0f%%", pct)
+					m.setJob(job)
+				} else if strings.Contains(line, "[ExtractAudio]") || strings.Contains(line, "[Metadata]") || strings.Contains(line, "[EmbedThumbnail]") {
+					job.Status = "processing"
+					job.Percent = 99
+					job.Message = fmt.Sprintf("Converting to %s...", preset.Label)
+					m.setJob(job)
+				}
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			sc := bufio.NewScanner(stderr)
+			for sc.Scan() {
+				t := strings.TrimSpace(sc.Text())
+				if t != "" {
+					stderrLine = t
+				}
+			}
+		}()
+
+		err = cmd.Wait()
+		wg.Wait()
+		return err, stderrLine
 	}
 
-	if err := cmd.Start(); err != nil {
-		job.Status = "error"
-		job.Message = fmt.Sprintf("failed to start yt-dlp: %v", err)
+	waitErr, lastErr := runOnce("")
+	if waitErr != nil && strings.Contains(strings.ToLower(lastErr), "page needs to be reloaded") {
+		job.Status = "searching"
+		job.Percent = 0
+		job.Message = "Retrying with alternate YouTube client..."
 		m.setJob(job)
-		return
+		waitErr, lastErr = runOnce("youtube:player_client=tv,web_embedded,android")
 	}
 
-	var lastErr string
+	// Dummy wg already waited inside runOnce; keep remaining error handling intact.
 	var wg sync.WaitGroup
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			line := sc.Text()
-			if pct, ok := parseYtPercent(line); ok {
-				job.Status = "downloading"
-				job.Percent = pct
-				job.Message = fmt.Sprintf("Downloading %.0f%%", pct)
-				m.setJob(job)
-			} else if strings.Contains(line, "[ExtractAudio]") || strings.Contains(line, "[Metadata]") || strings.Contains(line, "[EmbedThumbnail]") {
-				job.Status = "processing"
-				job.Percent = 99
-				job.Message = fmt.Sprintf("Converting to %s...", preset.Label)
-				m.setJob(job)
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			t := strings.TrimSpace(sc.Text())
-			if t != "" {
-				lastErr = t
-			}
-		}
-	}()
-
-	waitErr := cmd.Wait()
 	wg.Wait()
 
 	if waitErr != nil {
