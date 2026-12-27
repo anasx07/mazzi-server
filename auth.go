@@ -196,12 +196,8 @@ func extractDeviceInfo(r *http.Request) DeviceInfo {
 	}
 
 	name := clampStr(r.Header.Get("X-Device-Name"), 64)
-	if name == "" {
-		if strings.HasPrefix(devID, "leg_") {
-			name = "Web / Legacy Client"
-		} else {
-			name = "Device " + devID
-		}
+	if name == "" && strings.HasPrefix(devID, "leg_") {
+		name = "Web / Legacy Client"
 	}
 
 	devOS := clampStr(r.Header.Get("X-Device-OS"), 40)
@@ -694,13 +690,26 @@ func (m *AuthManager) UpsertDeviceAndCheck(clientID string, dev DeviceInfo, maxD
 		if blockedInt != 0 {
 			return false, "device blocked by admin"
 		}
+		// Preserve existing real metadata when <audio> stream requests omit X-Device-* headers.
+		nextName := dev.Name
+		if nextName == "" || (strings.HasPrefix(nextName, "Device dev_") && lastName != "" && !strings.HasPrefix(lastName, "Device dev_")) {
+			nextName = lastName
+		}
+		nextOS := dev.OS
+		if nextOS == "" || (nextOS == "Unknown" && lastOS != "" && lastOS != "Unknown") {
+			nextOS = lastOS
+		}
+		nextVer := dev.Version
+		if nextVer == "" {
+			nextVer = lastVer
+		}
 		// Throttle DB writes to once per 30s unless metadata/IP changed.
-		if now-lastSeen >= 30_000 || lastIP != dev.IP || lastName != dev.Name || lastOS != dev.OS || lastVer != dev.Version {
+		if now-lastSeen >= 30_000 || lastIP != dev.IP || lastName != nextName || lastOS != nextOS || lastVer != nextVer {
 			_, _ = m.db.Exec(`
 				UPDATE client_devices
 				SET device_name = ?, device_os = ?, app_version = ?, last_seen_at = ?, last_ip = ?
 				WHERE client_id = ? AND device_id = ?`,
-				dev.Name, dev.OS, dev.Version, now, dev.IP, clientID, dev.ID,
+				nextName, nextOS, nextVer, now, dev.IP, clientID, dev.ID,
 			)
 		}
 		return true, ""
