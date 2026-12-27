@@ -200,7 +200,6 @@ func (s *Server) handleMyStats(w http.ResponseWriter, r *http.Request) {
 	var totalMs int64
 
 	if err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var tid, title, artist, artistID, album, cover string
 			var durMs, createdAt int64
@@ -265,6 +264,7 @@ func (s *Server) handleMyStats(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		rows.Close()
 	}
 
 	// Streak uses all-time play days (last 365 days) so range=7d doesn't cap streak
@@ -275,13 +275,13 @@ func (s *Server) handleMyStats(w http.ResponseWriter, r *http.Request) {
 		WHERE client_id = ? AND event_type = 'play' AND created_at >= ?`,
 		clientID, streakCutoff,
 	); err == nil {
-		defer sRows.Close()
 		for sRows.Next() {
 			var ts int64
 			if err := sRows.Scan(&ts); err == nil {
 				allDays[time.UnixMilli(ts).UTC().Format("2006-01-02")] = true
 			}
 		}
+		sRows.Close()
 	}
 
 	peakHour := -1
