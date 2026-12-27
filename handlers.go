@@ -273,6 +273,7 @@ func (s *Server) handleSaveLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save library: "+err.Error())
 		return
 	}
+	invalidateCommunityCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playlists": len(lib.Playlists), "savedTracks": len(lib.SavedTracks)})
 }
 
@@ -441,6 +442,7 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 	if authRes.ClientID != "" {
 		s.auth.AddClientUpload(authRes.ClientID, written)
 	}
+	invalidateCommunityCache()
 
 	writeJSON(w, http.StatusCreated, track)
 }
@@ -531,6 +533,7 @@ func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "track not found")
 		return
 	}
+	invalidateCommunityCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": sanitizeID(id)})
 }
 
