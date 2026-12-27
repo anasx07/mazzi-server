@@ -67,6 +67,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to initialize store: %v", err)
 	}
+	if n, freed := store.CleanupTempFiles(); n > 0 {
+		log.Printf("startup cleanup: removed %d stale .tmp upload files (%d bytes)", n, freed)
+	}
 	downloader := NewDownloadManager(store, workers)
 	updater := NewUpdateManager(githubRepo)
 	metrics := NewMetricsCollector(dataDir)
