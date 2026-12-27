@@ -1060,3 +1060,79 @@ audio {
   0%, 100% { opacity: 0.35; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.15); }
 }
+
+/* --- Sahara Dark + Gold Form Controls & Audio Player --- */
+:root {
+  color-scheme: dark;
+}
+
+input[type="number"],
+input[type="date"],
+input[type="text"],
+input[type="password"],
+select {
+  background-color: #211d18;
+  color: #f4f4f5;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input[type="number"]:hover,
+input[type="date"]:hover,
+select:hover {
+  background-color: #2a251e;
+}
+
+input[type="number"]:focus,
+input[type="date"]:focus,
+input[type="text"]:focus,
+input[type="password"]:focus,
+select:focus {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+select option {
+  background-color: #1b1815;
+  color: #f4f4f5;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.85) sepia(0.25) saturate(2.5) hue-rotate(5deg);
+  cursor: pointer;
+}
+
+input[type="checkbox"] {
+  accent-color: #f59e0b;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+/* Blend native audio player seamlessly into Sahara dark footer */
+#audioEl {
+  color-scheme: dark;
+  border-radius: 9999px;
+  height: 38px;
+  background: #1b1815;
+  filter: invert(0.92) hue-rotate(180deg) saturate(1.1);
+  opacity: 0.92;
+  transition: opacity 0.15s ease;
+}
+#audioEl:hover {
+  opacity: 1;
+}
