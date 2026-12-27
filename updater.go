@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const updateCacheTTL = 6 * time.Hour
+const updateCacheTTL = 4 * time.Hour
 
 type ghAsset struct {
 	Name               string `json:"name"`

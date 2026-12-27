@@ -452,18 +452,18 @@
     }
   }
 
-  async function checkUpdates(force = false) {
+  async function checkUpdates(force = false, notify = force) {
     try {
       const st = await apiFetch(`/api/update/check${force ? "?force=1" : ""}`);
       if (!st.configured) {
         updateBanner.hidden = true;
         updateStatusText.textContent = `v${st.currentVersion} · Set MAZZI_GITHUB_REPO to enable auto-updates`;
-        if (force) showToast("Set MAZZI_GITHUB_REPO in .env to enable updates");
+        if (notify) showToast("Set MAZZI_GITHUB_REPO in .env to enable updates");
         return;
       }
       if (st.error) {
         updateStatusText.textContent = `Update check error: ${st.error}`;
-        if (force) showToast(st.error);
+        if (notify) showToast(st.error);
         return;
       }
       if (st.updateAvailable) {
@@ -471,11 +471,11 @@
         updateNotesLink.href = st.releaseUrl || "#";
         updateBanner.hidden = false;
         updateStatusText.textContent = `Update available: v${st.latestVersion}`;
-        if (force) showToast(`Update available: v${st.latestVersion}`);
+        if (notify) showToast(`Update available: v${st.latestVersion}`);
       } else {
         updateBanner.hidden = true;
         updateStatusText.textContent = `Up to date (v${st.currentVersion})`;
-        if (force) showToast(`Up to date (v${st.currentVersion})`);
+        if (notify) showToast(`Up to date (v${st.currentVersion})`);
       }
     } catch {
       // ignore
@@ -1026,7 +1026,7 @@
       showApp();
       await loadMe();
       await refreshAll();
-      void checkUpdates(false);
+      void checkUpdates(true, false);
     } catch (err) {
       loginError.textContent = err.message;
       loginError.hidden = false;
@@ -1268,13 +1268,18 @@
     }
   }, 4000);
 
+  // Auto-check for server updates every 4 hours
+  setInterval(() => {
+    if (authenticated) void checkUpdates(true, false);
+  }, 4 * 60 * 60 * 1000);
+
   // Boot
   (async () => {
     try {
       await loadMe();
       showApp();
       await refreshAll();
-      void checkUpdates(false);
+      void checkUpdates(true, false);
     } catch {
       showLogin();
     }
