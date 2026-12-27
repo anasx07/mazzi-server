@@ -172,8 +172,9 @@
     svg.innerHTML = `
       <defs>
         <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="0.35"/>
-          <stop offset="100%" stop-color="${color}" stop-opacity="0.02"/>
+          <stop offset="0%" stop-color="${color}" stop-opacity="0.38"/>
+          <stop offset="65%" stop-color="${color}" stop-opacity="0.10"/>
+          <stop offset="100%" stop-color="${color}" stop-opacity="0.0"/>
         </linearGradient>
       </defs>
       <polygon points="${areaPts}" fill="url(#${gradId})"/>
@@ -303,12 +304,12 @@
       const m = await apiFetch("/api/metrics");
       document.getElementById("mCpu").textContent = `${m.cpuPercent.toFixed(1)}%`;
       document.getElementById("mCpuSub").textContent = `${m.cpuCores} core${m.cpuCores > 1 ? "s" : ""}`;
-      renderSparkline("sparkCpu", m.cpuHistory, 100, "#3b82f6");
+      renderSparkline("sparkCpu", m.cpuHistory, 100, "#f59e0b");
 
       document.getElementById("mRam").textContent = `${m.ramPercent.toFixed(1)}%`;
       document.getElementById("mRamSub").textContent =
         m.ramTotalBytes > 0 ? `${formatBytes(m.ramUsedBytes)} / ${formatBytes(m.ramTotalBytes)}` : "Linux metric";
-      renderSparkline("sparkRam", m.ramHistory, 100, "#3b82f6");
+      renderSparkline("sparkRam", m.ramHistory, 100, "#f59e0b");
 
       document.getElementById("mDisk").textContent = `${m.diskPercent.toFixed(1)}%`;
       document.getElementById("mDiskSub").textContent =
@@ -318,7 +319,7 @@
       document.getElementById("mSpeed").textContent = `${formatBytes(m.streamSpeedBps)}/s`;
       document.getElementById("mActiveStreams").textContent = String(m.activeStreams);
       document.getElementById("mStreamedTotal").textContent = formatBytes(m.streamedBytes);
-      renderSparkline("sparkSpeed", m.speedHistory, 50, "#3b82f6");
+      renderSparkline("sparkSpeed", m.speedHistory, 50, "#f59e0b");
 
       document.getElementById("infoArch").textContent = `${m.goos}/${m.goarch}`;
       latestServerIp = m.publicIp || "";
