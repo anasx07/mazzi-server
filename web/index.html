@@ -617,7 +617,23 @@
         <div id="nowTitle" class="now-title">Select a track to play</div>
         <div id="nowArtist" class="now-artist">HTTP Range streaming ready</div>
       </div>
-      <audio id="audioEl" controls preload="metadata"></audio>
+      <div class="player-center">
+        <button id="playerPlayBtn" type="button" class="player-play-btn" aria-label="Play or Pause" title="Play / Pause">
+          <svg id="playerPlayIcon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <svg id="playerPauseIcon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
+        </button>
+        <span id="playerCurTime" class="player-time mono">0:00</span>
+        <input id="playerSeek" type="range" class="player-slider" min="0" max="100" step="0.1" value="0" aria-label="Seek track position" />
+        <span id="playerDurTime" class="player-time mono">0:00</span>
+      </div>
+      <div class="player-vol">
+        <button id="playerMuteBtn" type="button" class="player-icon-btn" aria-label="Mute or Unmute" title="Mute / Unmute">
+          <svg id="playerVolIcon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+          <svg id="playerMuteIcon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+        </button>
+        <input id="playerVolume" type="range" class="player-slider vol" min="0" max="1" step="0.02" value="0.9" aria-label="Volume" />
+      </div>
+      <audio id="audioEl" preload="metadata"></audio>
     </footer>
 
     <div id="toast" class="toast" hidden></div>
