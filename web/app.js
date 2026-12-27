@@ -79,6 +79,7 @@
   const cacheSummary = document.getElementById("cacheSummary");
   const audioQualitySelect = document.getElementById("audioQualitySelect");
   const saveQualityBtn = document.getElementById("saveQualityBtn");
+  const serverDownloadsToggle = document.getElementById("serverDownloadsToggle");
 
   const uploadForm = document.getElementById("uploadForm");
   const uploadBtn = document.getElementById("uploadBtn");
@@ -280,12 +281,18 @@
       cacheSummary.textContent = `Policy: ${h.maxCacheGb} GB LRU · TTL: ${h.maxAgeDays > 0 ? h.maxAgeDays + " days" : "Off"} · Pinned tracks (Liked & Playlists) are never evicted.`;
 
       const ytEl = document.getElementById("infoYtDlp");
-      ytEl.textContent = h.ytDlpAvailable ? h.ytDlpVersion || "Ready" : "Missing";
-      ytEl.style.color = h.ytDlpAvailable ? "#1db954" : "#f87171";
-
       const ffEl = document.getElementById("infoFfmpeg");
-      ffEl.textContent = h.ffmpegAvailable ? h.ffmpegVersion || "Ready" : "Missing";
-      ffEl.style.color = h.ffmpegAvailable ? "#1db954" : "#f87171";
+      if (!h.serverDownloadsEnabled) {
+        ytEl.textContent = "Disabled";
+        ytEl.style.color = "#9ca3af";
+        ffEl.textContent = "Disabled";
+        ffEl.style.color = "#9ca3af";
+      } else {
+        ytEl.textContent = h.ytDlpAvailable ? h.ytDlpVersion || "Ready" : "Missing";
+        ytEl.style.color = h.ytDlpAvailable ? "#1db954" : "#f87171";
+        ffEl.textContent = h.ffmpegAvailable ? h.ffmpegVersion || "Ready" : "Missing";
+        ffEl.style.color = h.ffmpegAvailable ? "#1db954" : "#f87171";
+      }
     } catch {
       // ignore
     }
@@ -1022,9 +1029,37 @@
       if (s && s.audioQuality && audioQualitySelect) {
         audioQualitySelect.value = s.audioQuality;
       }
+      if (s && serverDownloadsToggle) {
+        serverDownloadsToggle.checked = Boolean(s.serverDownloadsEnabled);
+      }
     } catch {
       // ignore
     }
+  }
+
+  if (serverDownloadsToggle) {
+    serverDownloadsToggle.onchange = async () => {
+      const next = serverDownloadsToggle.checked;
+      serverDownloadsToggle.disabled = true;
+      try {
+        await apiFetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ serverDownloadsEnabled: next }),
+        });
+        showToast(
+          next
+            ? "Server-side yt-dlp/FFmpeg enabled"
+            : "Server-side yt-dlp/FFmpeg disabled (recommended for VPS)"
+        );
+        await loadHealth();
+      } catch (err) {
+        serverDownloadsToggle.checked = !next;
+        showToast(`Save failed: ${err.message}`);
+      } finally {
+        serverDownloadsToggle.disabled = false;
+      }
+    };
   }
 
   saveQualityBtn.onclick = async () => {

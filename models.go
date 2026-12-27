@@ -63,9 +63,10 @@ type StoredTrack struct {
 
 // ServerSettings holds configurable server-wide options stored in SQLite.
 type ServerSettings struct {
-	AudioQuality string `json:"audioQuality"` // "low" | "medium" | "high" | "max"
-	Format       string `json:"format"`       // "m4a" | "mp3"
-	BitrateKbps  int    `json:"bitrateKbps"`  // 96 | 128 | 160 | 320
+	AudioQuality           string `json:"audioQuality"`           // "low" | "medium" | "high" | "max"
+	Format                 string `json:"format"`                 // "m4a" | "mp3"
+	BitrateKbps            int    `json:"bitrateKbps"`            // 96 | 128 | 160 | 320
+	ServerDownloadsEnabled bool   `json:"serverDownloadsEnabled"` // disabled by default for VPS/datacenter hosts
 }
 
 // AudioPreset describes a supported audio transcoding quality profile.
@@ -131,5 +132,6 @@ type HealthResponse struct {
 	QueuedJobs      int    `json:"queuedJobs"`
 	MaxCacheGB      int64  `json:"maxCacheGb"`
 	MaxAgeDays      int    `json:"maxAgeDays"`
-	AudioQuality    string `json:"audioQuality"`
+	AudioQuality           string `json:"audioQuality"`
+	ServerDownloadsEnabled bool   `json:"serverDownloadsEnabled"`
 }

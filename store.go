@@ -733,28 +733,55 @@ func (s *Store) Stats() (trackCount int, playlistCount int, storageBytes int64) 
 func (s *Store) GetSettings() ServerSettings {
 	var raw string
 	_ = s.db.QueryRow(`SELECT value FROM settings_kv WHERE key = 'audio_quality'`).Scan(&raw)
+	var dlRaw string
+	_ = s.db.QueryRow(`SELECT value FROM settings_kv WHERE key = 'server_downloads_enabled'`).Scan(&dlRaw)
 	preset := ResolveAudioPreset(raw)
 	return ServerSettings{
-		AudioQuality: preset.ID,
-		Format:       preset.Format,
-		BitrateKbps:  preset.BitrateKbps,
+		AudioQuality:           preset.ID,
+		Format:                 preset.Format,
+		BitrateKbps:            preset.BitrateKbps,
+		ServerDownloadsEnabled: dlRaw == "1" || strings.EqualFold(dlRaw, "true"),
 	}
 }
 
-func (s *Store) SaveSettings(quality string) (ServerSettings, error) {
-	preset := ResolveAudioPreset(quality)
+func (s *Store) SaveSettings(quality string, serverDownloadsEnabled *bool) (ServerSettings, error) {
+	current := s.GetSettings()
+	q := quality
+	if strings.TrimSpace(q) == "" {
+		q = current.AudioQuality
+	}
+	preset := ResolveAudioPreset(q)
+	now := time.Now().UnixMilli()
 	_, err := s.db.Exec(`
 		INSERT INTO settings_kv (key, value, updated_at)
 		VALUES ('audio_quality', ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		preset.ID, time.Now().UnixMilli(),
+		preset.ID, now,
 	)
 	if err != nil {
 		return ServerSettings{}, err
 	}
+	dlEnabled := current.ServerDownloadsEnabled
+	if serverDownloadsEnabled != nil {
+		dlEnabled = *serverDownloadsEnabled
+		val := "0"
+		if dlEnabled {
+			val = "1"
+		}
+		_, err = s.db.Exec(`
+			INSERT INTO settings_kv (key, value, updated_at)
+			VALUES ('server_downloads_enabled', ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			val, now,
+		)
+		if err != nil {
+			return ServerSettings{}, err
+		}
+	}
 	return ServerSettings{
-		AudioQuality: preset.ID,
-		Format:       preset.Format,
-		BitrateKbps:  preset.BitrateKbps,
+		AudioQuality:           preset.ID,
+		Format:                 preset.Format,
+		BitrateKbps:            preset.BitrateKbps,
+		ServerDownloadsEnabled: dlEnabled,
 	}, nil
 }

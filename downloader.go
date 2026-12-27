@@ -36,6 +36,40 @@ func probeCommand(program string, args ...string) (string, bool) {
 	return line, true
 }
 
+const toolsCacheTTL = 10 * time.Minute
+
+var (
+	toolsCacheMu  sync.RWMutex
+	toolsCacheVal ToolStatus
+	toolsCacheAt  time.Time
+)
+
+func InvalidateToolsCache() {
+	toolsCacheMu.Lock()
+	toolsCacheAt = time.Time{}
+	toolsCacheMu.Unlock()
+}
+
+// DetectToolsCached returns cached yt-dlp/FFmpeg availability for up to 10 minutes
+// to prevent /api/health polling from spawning subprocesses every 4 seconds.
+func DetectToolsCached(force bool) ToolStatus {
+	if !force {
+		toolsCacheMu.RLock()
+		if !toolsCacheAt.IsZero() && time.Since(toolsCacheAt) < toolsCacheTTL {
+			val := toolsCacheVal
+			toolsCacheMu.RUnlock()
+			return val
+		}
+		toolsCacheMu.RUnlock()
+	}
+	val := DetectTools()
+	toolsCacheMu.Lock()
+	toolsCacheVal = val
+	toolsCacheAt = time.Now()
+	toolsCacheMu.Unlock()
+	return val
+}
+
 func DetectTools() ToolStatus {
 	st := ToolStatus{}
 
