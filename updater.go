@@ -56,6 +56,13 @@ type UpdateManager struct {
 	cachedAt     time.Time
 	cachedAsset  *ghAsset
 	cachedSumURL string
+	onRestart    func()
+}
+
+func (m *UpdateManager) SetRestartHandler(fn func()) {
+	m.mu.Lock()
+	m.onRestart = fn
+	m.mu.Unlock()
 }
 
 func NewUpdateManager(repo string) *UpdateManager {
@@ -306,9 +313,16 @@ func (m *UpdateManager) Apply() (string, error) {
 		return "", fmt.Errorf("replace binary: %w", err)
 	}
 
-	log.Printf("Self-update installed v%s (%s). Exiting so systemd restarts...", st.LatestVersion, asset.Name)
+	log.Printf("Self-update installed v%s (%s). Triggering graceful shutdown so systemd restarts...", st.LatestVersion, asset.Name)
+	m.mu.RLock()
+	restartFn := m.onRestart
+	m.mu.RUnlock()
 	go func() {
 		time.Sleep(700 * time.Millisecond)
+		if restartFn != nil {
+			restartFn()
+			return
+		}
 		os.Exit(0)
 	}()
 

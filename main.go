@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -188,7 +192,50 @@ func main() {
 	log.Printf("Data directory: %s | Auth enabled: true | Workers: %d | MaxCacheGB: %d | MaxAgeDays: %d", dataDir, workers, maxCacheGB, maxAgeDays)
 	log.Printf("yt-dlp: %v (%s) | ffmpeg: %v (%s)", tools.YtDlpAvailable, tools.YtDlpVersion, tools.FFmpegAvailable, tools.FFmpegVersion)
 
-	if err := http.ListenAndServe(addr, srv.withCORS(mux)); err != nil {
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           srv.withCORS(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	shutdownCh := make(chan string, 1)
+	updater.SetRestartHandler(func() {
+		select {
+		case shutdownCh <- "self-update":
+		default:
+		}
+	})
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+
+	serverErrCh := make(chan error, 1)
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrCh <- err
+		}
+	}()
+
+	select {
+	case sig := <-sigCh:
+		log.Printf("received signal %s, shutting down gracefully...", sig)
+	case reason := <-shutdownCh:
+		log.Printf("shutdown requested (%s), shutting down gracefully...", reason)
+	case err := <-serverErrCh:
 		log.Fatalf("server stopped: %v", err)
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(ctx); err != nil {
+		log.Printf("graceful HTTP shutdown error: %v", err)
+	}
+
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		log.Printf("SQLite WAL checkpoint warning: %v", err)
+	} else {
+		log.Printf("SQLite WAL checkpoint complete")
+	}
+	log.Printf("Mazzi Server exited cleanly")
 }
