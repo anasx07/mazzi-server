@@ -1,13 +1,65 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+const dbWriteTimeout = 15 * time.Second
+
+// MazziDB implements the PocketBase/SQLite dual-pool pattern:
+//   - write: single serialized connection (MaxOpenConns=1, _txlock=immediate) -> zero SQLITE_BUSY contention
+//   - read:  concurrent read-only pool (PRAGMA query_only=1) -> readers never block or deadlock each other
+type MazziDB struct {
+	read  *sql.DB
+	write *sql.DB
+}
+
+func (d *MazziDB) Query(query string, args ...any) (*sql.Rows, error) {
+	return d.read.Query(query, args...)
+}
+
+func (d *MazziDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return d.read.QueryContext(ctx, query, args...)
+}
+
+func (d *MazziDB) QueryRow(query string, args ...any) *sql.Row {
+	return d.read.QueryRow(query, args...)
+}
+
+func (d *MazziDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return d.read.QueryRowContext(ctx, query, args...)
+}
+
+func (d *MazziDB) Exec(query string, args ...any) (sql.Result, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), dbWriteTimeout)
+	defer cancel()
+	return d.write.ExecContext(ctx, query, args...)
+}
+
+func (d *MazziDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return d.write.ExecContext(ctx, query, args...)
+}
+
+func (d *MazziDB) Begin() (*sql.Tx, error) {
+	return d.write.Begin()
+}
+
+func (d *MazziDB) Close() error {
+	rErr := d.read.Close()
+	wErr := d.write.Close()
+	if wErr != nil {
+		return wErr
+	}
+	return rErr
+}
 
 const sqliteSchema = `
 CREATE TABLE IF NOT EXISTS tracks (
@@ -209,22 +261,26 @@ CREATE TABLE IF NOT EXISTS playlist_likes (
 CREATE INDEX IF NOT EXISTS idx_playlist_likes_target ON playlist_likes(owner_id, playlist_id);
 `
 
-func OpenDatabase(dataDir string) (*sql.DB, error) {
+func OpenDatabase(dataDir string) (*MazziDB, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
-	dbPath := filepath.Join(dataDir, "mazzi.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", filepath.ToSlash(dbPath))
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open sqlite db: %w", err)
-	}
-	// Single connection guarantees zero SQLITE_BUSY contention inside Go.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	dbPath := filepath.ToSlash(filepath.Join(dataDir, "mazzi.db"))
 
-	if _, err := db.Exec(sqliteSchema); err != nil {
-		_ = db.Close()
+	writeDSN := fmt.Sprintf(
+		"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(1000)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)&_txlock=immediate",
+		dbPath,
+	)
+	writeDB, err := sql.Open("sqlite", writeDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite write db: %w", err)
+	}
+	// Single serialized write connection guarantees zero SQLITE_BUSY write contention.
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+
+	if _, err := writeDB.Exec(sqliteSchema); err != nil {
+		_ = writeDB.Close()
 		return nil, fmt.Errorf("init sqlite schema: %w", err)
 	}
 
@@ -246,8 +302,28 @@ func OpenDatabase(dataDir string) (*sql.DB, error) {
 		`ALTER TABLE client_profiles ADD COLUMN artists_vis TEXT NOT NULL DEFAULT 'public'`,
 	}
 	for _, stmt := range migrations {
-		_, _ = db.Exec(stmt)
+		_, _ = writeDB.Exec(stmt)
 	}
 
-	return db, nil
+	readDSN := fmt.Sprintf(
+		"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)&_pragma=query_only(1)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)",
+		dbPath,
+	)
+	readDB, err := sql.Open("sqlite", readDSN)
+	if err != nil {
+		_ = writeDB.Close()
+		return nil, fmt.Errorf("open sqlite read db: %w", err)
+	}
+	readConns := runtime.NumCPU() * 4
+	if readConns < 4 {
+		readConns = 4
+	}
+	if readConns > 16 {
+		readConns = 16
+	}
+	readDB.SetMaxOpenConns(readConns)
+	readDB.SetMaxIdleConns(4)
+	readDB.SetConnMaxIdleTime(5 * time.Minute)
+
+	return &MazziDB{read: readDB, write: writeDB}, nil
 }
