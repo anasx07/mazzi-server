@@ -484,12 +484,10 @@
               <div class="panel-card">
                 <h2>Backup &amp; Restore</h2>
                 <p class="muted">Export or restore your synced playlists and liked tracks JSON snapshot.</p>
-                <div class="row-2">
+                <div class="settings-btn-row">
                   <button id="backupBtn" type="button" class="btn btn-ghost">Download Backup JSON</button>
                   <a href="/api/backup/db" class="btn btn-primary" style="text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center">Download SQLite DB</a>
-                </div>
-                <div class="row-2" style="margin-top:8px">
-                  <label class="btn btn-ghost file-btn" style="grid-column:1 / -1">
+                  <label class="btn btn-ghost file-btn">
                     Restore JSON
                     <input id="restoreFile" type="file" accept="application/json" hidden />
                   </label>
@@ -506,8 +504,8 @@
             <div class="panel-card">
               <h2>Default Audio Quality</h2>
               <p class="muted">Used by server-side downloads and synced to Mazzi Desktop when ingesting new tracks. Existing stored files are unaffected.</p>
-              <div class="row-2" style="align-items: end;">
-                <div class="field">
+              <div class="quality-row">
+                <div class="field" style="flex:1;min-width:220px">
                   <label for="audioQualitySelect">Quality Preset</label>
                   <select id="audioQualitySelect">
                     <option value="high">High — M4A (AAC 160 kbps) · Default</option>
