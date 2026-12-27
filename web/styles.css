@@ -649,6 +649,31 @@ select:focus {
   border-color: rgba(245, 158, 11, 0.4);
 }
 
+.settings-btn-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quality-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.quality-row .btn {
+  width: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .settings-btn-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .file-btn {
   text-align: center;
 }
