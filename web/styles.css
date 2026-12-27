@@ -1140,16 +1140,121 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-/* Blend native audio player seamlessly into Sahara dark footer */
+/* Custom Sahara dark + gold audio player bar */
 #audioEl {
-  color-scheme: dark;
-  border-radius: 9999px;
-  height: 38px;
-  background: #1b1815;
-  filter: invert(0.92) hue-rotate(180deg) saturate(1.1);
-  opacity: 0.92;
-  transition: opacity 0.15s ease;
+  display: none;
 }
-#audioEl:hover {
-  opacity: 1;
+
+.player-center {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  max-width: 620px;
+  min-width: 220px;
+}
+
+.player-play-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: none;
+  background: var(--accent, #f59e0b);
+  color: #0a0908;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.player-play-btn:hover {
+  background: #fbbf24;
+  transform: scale(1.05);
+}
+
+.player-play-btn:active {
+  transform: scale(0.96);
+}
+
+.player-time {
+  font-size: 11px;
+  color: #a1a1aa;
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--accent, #f59e0b) var(--pct, 0%),
+    rgba(255, 255, 255, 0.14) var(--pct, 0%)
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.player-slider.vol {
+  width: 84px;
+  flex: none;
+}
+
+.player-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  border: 2px solid #0a0908;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.5);
+  cursor: pointer;
+}
+
+.player-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  border: 2px solid #0a0908;
+  cursor: pointer;
+}
+
+.player-vol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.player-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.player-icon-btn:hover {
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 720px) {
+  .player-vol {
+    display: none;
+  }
 }

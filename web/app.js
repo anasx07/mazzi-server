@@ -432,7 +432,95 @@
     }).catch(() => {});
   }
 
+  const playerPlayBtn = document.getElementById("playerPlayBtn");
+  const playerPlayIcon = document.getElementById("playerPlayIcon");
+  const playerPauseIcon = document.getElementById("playerPauseIcon");
+  const playerCurTime = document.getElementById("playerCurTime");
+  const playerDurTime = document.getElementById("playerDurTime");
+  const playerSeek = document.getElementById("playerSeek");
+  const playerMuteBtn = document.getElementById("playerMuteBtn");
+  const playerVolIcon = document.getElementById("playerVolIcon");
+  const playerMuteIcon = document.getElementById("playerMuteIcon");
+  const playerVolume = document.getElementById("playerVolume");
+
+  function fmtTime(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return "0:00";
+    const s = Math.floor(sec);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function syncPlayerPlayState() {
+    const playing = !audioEl.paused && !audioEl.ended && Boolean(audioEl.getAttribute("src"));
+    if (playerPlayIcon) playerPlayIcon.hidden = playing;
+    if (playerPauseIcon) playerPauseIcon.hidden = !playing;
+  }
+
+  function syncPlayerProgress() {
+    const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 0;
+    const cur = Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
+    if (playerCurTime) playerCurTime.textContent = fmtTime(cur);
+    if (playerDurTime) playerDurTime.textContent = fmtTime(dur);
+    if (playerSeek) {
+      playerSeek.max = dur > 0 ? String(dur) : "100";
+      playerSeek.value = dur > 0 ? String(cur) : "0";
+      const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+      playerSeek.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+    }
+  }
+
+  function syncPlayerVolume() {
+    const muted = audioEl.muted || audioEl.volume === 0;
+    if (playerVolIcon) playerVolIcon.hidden = muted;
+    if (playerMuteIcon) playerMuteIcon.hidden = !muted;
+    if (playerVolume) {
+      const v = audioEl.muted ? 0 : audioEl.volume;
+      playerVolume.value = String(v);
+      playerVolume.style.setProperty("--pct", `${(v * 100).toFixed(0)}%`);
+    }
+  }
+
+  if (playerPlayBtn) {
+    playerPlayBtn.onclick = () => {
+      if (!audioEl.getAttribute("src")) return;
+      if (audioEl.paused) audioEl.play().catch(() => {});
+      else audioEl.pause();
+    };
+  }
+  if (playerSeek) {
+    playerSeek.oninput = () => {
+      if (!audioEl.getAttribute("src")) return;
+      const val = Number(playerSeek.value);
+      if (Number.isFinite(val)) {
+        audioEl.currentTime = val;
+        syncPlayerProgress();
+      }
+    };
+  }
+  if (playerVolume) {
+    audioEl.volume = Number(playerVolume.value) || 0.9;
+    playerVolume.oninput = () => {
+      const v = Number(playerVolume.value);
+      audioEl.muted = v <= 0;
+      audioEl.volume = Math.max(0, Math.min(1, v));
+      syncPlayerVolume();
+    };
+  }
+  if (playerMuteBtn) {
+    playerMuteBtn.onclick = () => {
+      audioEl.muted = !audioEl.muted;
+      syncPlayerVolume();
+    };
+  }
+  audioEl.addEventListener("play", syncPlayerPlayState);
+  audioEl.addEventListener("pause", syncPlayerPlayState);
+  audioEl.addEventListener("timeupdate", syncPlayerProgress);
+  audioEl.addEventListener("loadedmetadata", syncPlayerProgress);
+  audioEl.addEventListener("volumechange", syncPlayerVolume);
+  syncPlayerVolume();
+  syncPlayerProgress();
+
   audioEl.addEventListener("ended", () => {
+    syncPlayerPlayState();
     if (activeTrackObj) sendTasteEvent(activeTrackObj, "complete");
   });
 
