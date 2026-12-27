@@ -44,7 +44,6 @@ func (s *Server) handleGetNotifications(w http.ResponseWriter, r *http.Request) 
 	)
 	items := make([]NotificationItem, 0)
 	if err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var it NotificationItem
 			var readInt int
@@ -52,10 +51,13 @@ func (s *Server) handleGetNotifications(w http.ResponseWriter, r *http.Request) 
 				continue
 			}
 			it.IsRead = readInt != 0
-			it.ActorName = s.resolveDisplayName(it.ActorID)
-			it.ActorAvatar = s.collabAvatarURL(it.ActorID)
 			items = append(items, it)
 		}
+		rows.Close()
+	}
+	for i := range items {
+		items[i].ActorName = s.resolveDisplayName(items[i].ActorID)
+		items[i].ActorAvatar = s.collabAvatarURL(items[i].ActorID)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
