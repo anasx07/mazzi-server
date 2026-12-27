@@ -532,7 +532,7 @@
                     <tr><td><span class="method put">PUT</span></td><td class="mono">/api/settings</td><td>Admin</td><td>Update default audio quality preset</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks</td><td>Client / Admin</td><td>List stored audio tracks with pinned flag</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/tracks/resolve</td><td>Client / Admin</td><td>Resolve canonical track by ID, alias, ISRC, or artist/title</td></tr>
-                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Client / Admin</td><td>Multipart upload (auto-deduplicates by ISRC/artist+title)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/upload</td><td>Client / Admin</td><td>Multipart upload (max 100 MB, auto-deduplicates by ISRC/artist+title)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/stream/{id}</td><td>Client / Admin</td><td>HTTP Range (206) audio stream (immutable cache)</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/taste/event</td><td>Client / Admin</td><td>Record play, complete, skip, like, unlike, or playlist_add event</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/taste/recent</td><td>Client / Admin</td><td>Recently played distinct tracks (per client)</td></tr>
@@ -540,7 +540,8 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/radio</td><td>Client / Admin</td><td>Infinite Autoplay / Deezer Radio tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/charts/morocco</td><td>Client / Admin</td><td>Sub-5ms cached Morocco Top 15 (Apple RSS rank + Deezer metadata)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/stats</td><td>Client / Admin</td><td>Personal listening stats, top 10 tracks/artists, streak, contributions &amp; quota (?range=7d|30d|all)</td></tr>
-                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/community/feed</td><td>Client / Admin</td><td>Most played tracks, fresh uploads &amp; public playlists across Friends &amp; Family</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/community/feed</td><td>Client / Admin</td><td>Most played tracks, fresh uploads &amp; public playlists (30s cached, sorted by likes)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/playlists/{ownerId}/{playlistId}/like</td><td>Client / Admin</td><td>Toggle like/unlike on a community public playlist</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/profile</td><td>Client / Admin</td><td>Get own display name, bio, avatar &amp; follow counts</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/notifications</td><td>Client / Admin</td><td>Fetch follow, follow-back &amp; collab invite notifications</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/me/notifications/read</td><td>Client / Admin</td><td>Mark all (or one) notifications as read</td></tr>
@@ -555,7 +556,11 @@
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/users/{id}/follow</td><td>Client / Admin</td><td>Unfollow a member</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/collab</td><td>Client / Admin</td><td>List collaborative playlists (owned, invited, or public)</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab</td><td>Client / Admin</td><td>Create a collaborative playlist (Private or Public)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/collab/{id}</td><td>Client / Admin</td><td>Fetch a collaborative playlist with members &amp; attributed tracks</td></tr>
+                    <tr><td><span class="method patch">PATCH</span></td><td class="mono">/api/collab/{id}</td><td>Client / Admin</td><td>Update collaborative playlist name or visibility</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/collab/{id}</td><td>Client / Admin</td><td>Delete a collaborative playlist (owner only)</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab/{id}/members</td><td>Client / Admin</td><td>Invite a mutual follower as collaborator</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/collab/{id}/members/{uid}</td><td>Client / Admin</td><td>Remove a collaborator from a playlist</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab/{id}/tracks</td><td>Client / Admin</td><td>Add a track (attributed to addedBy user)</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/collab/{id}/tracks/{trackId}</td><td>Client / Admin</td><td>Remove a track from a collaborative playlist</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
