@@ -477,36 +477,44 @@ func (s *Server) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 	var followersList []MiniProfileRef
 	if canViewFollowers {
 		followersList = make([]MiniProfileRef, 0)
+		var followerIDs []string
 		if rows, err := s.store.db.Query(`SELECT follower_id FROM client_follows WHERE following_id = ? ORDER BY created_at DESC`, targetID); err == nil {
-			defer rows.Close()
 			for rows.Next() {
 				var uid string
 				if err := rows.Scan(&uid); err == nil {
-					followersList = append(followersList, MiniProfileRef{
-						ID:          uid,
-						DisplayName: s.resolveDisplayName(uid),
-						AvatarURL:   s.collabAvatarURL(uid),
-					})
+					followerIDs = append(followerIDs, uid)
 				}
 			}
+			rows.Close()
+		}
+		for _, uid := range followerIDs {
+			followersList = append(followersList, MiniProfileRef{
+				ID:          uid,
+				DisplayName: s.resolveDisplayName(uid),
+				AvatarURL:   s.collabAvatarURL(uid),
+			})
 		}
 	}
 
 	var followingList []MiniProfileRef
 	if canViewFollowing {
 		followingList = make([]MiniProfileRef, 0)
+		var followingIDs []string
 		if rows, err := s.store.db.Query(`SELECT following_id FROM client_follows WHERE follower_id = ? ORDER BY created_at DESC`, targetID); err == nil {
-			defer rows.Close()
 			for rows.Next() {
 				var uid string
 				if err := rows.Scan(&uid); err == nil {
-					followingList = append(followingList, MiniProfileRef{
-						ID:          uid,
-						DisplayName: s.resolveDisplayName(uid),
-						AvatarURL:   s.collabAvatarURL(uid),
-					})
+					followingIDs = append(followingIDs, uid)
 				}
 			}
+			rows.Close()
+		}
+		for _, uid := range followingIDs {
+			followingList = append(followingList, MiniProfileRef{
+				ID:          uid,
+				DisplayName: s.resolveDisplayName(uid),
+				AvatarURL:   s.collabAvatarURL(uid),
+			})
 		}
 	}
 
@@ -518,13 +526,13 @@ func (s *Server) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 			FROM client_artist_follows
 			WHERE client_id = ?
 			ORDER BY created_at DESC`, targetID); err == nil {
-			defer rows.Close()
 			for rows.Next() {
 				var a FollowedArtist
 				if err := rows.Scan(&a.ArtistID, &a.Name, &a.PictureURL, &a.FollowedAt); err == nil {
 					artistsList = append(artistsList, a)
 				}
 			}
+			rows.Close()
 		}
 	}
 

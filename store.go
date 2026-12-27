@@ -227,12 +227,13 @@ func (s *Store) load() error {
 		s.index[t.ID] = t
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return err
 	}
+	rows.Close()
 
 	aliasRows, err := s.db.Query(`SELECT alias_id, track_id FROM track_aliases`)
 	if err == nil {
-		defer aliasRows.Close()
 		for aliasRows.Next() {
 			var aliasID, trackID string
 			if err := aliasRows.Scan(&aliasID, &trackID); err == nil {
@@ -242,6 +243,7 @@ func (s *Store) load() error {
 				}
 			}
 		}
+		aliasRows.Close()
 	}
 
 	// Clean up stale index entries whose files were removed manually.
