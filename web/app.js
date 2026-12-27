@@ -714,7 +714,15 @@
           const info = document.createElement("div");
           const title = document.createElement("div");
           title.style.cssText = "font-weight:600;font-size:12px";
-          title.textContent = `${d.deviceName || d.deviceId}${d.blocked ? " (Blocked)" : ""}`;
+          const rawName = (d.deviceName || "").trim();
+          const osLabel = d.deviceOs || "Unknown";
+          const friendlyName =
+            !rawName || rawName.startsWith("Device dev_") || rawName.startsWith("dev_")
+              ? osLabel !== "Unknown"
+                ? `${osLabel} Desktop`
+                : "Desktop App"
+              : rawName;
+          title.textContent = `${friendlyName}${d.blocked ? " (Blocked)" : ""}`;
           const sub = document.createElement("div");
           sub.className = "track-artist-cell mono";
           sub.textContent = `${d.deviceOs || "Unknown"} · ${d.appVersion ? "v" + d.appVersion + " · " : ""}${d.lastIp ? (ipRevealed ? d.lastIp : "•••.•••.•••.•••") : "—"} · ${formatBytes(d.bytesUsed || 0)} · ${formatRelative(d.lastSeenAt)}`;
@@ -826,7 +834,15 @@
         title.textContent = `${item.member} · ${item.session.title || "Track"}`;
         const sub = document.createElement("div");
         sub.className = "track-artist-cell";
-        sub.textContent = `${item.session.artist || "Unknown"} · ${item.session.deviceName || "Device"} (${item.session.deviceOs || "Unknown"})`;
+        const osLabel = item.session.deviceOs || "Unknown";
+        const rawDev = (item.session.deviceName || "").trim();
+        const devLabel =
+          !rawDev || rawDev.startsWith("Device dev_") || rawDev.startsWith("dev_")
+            ? osLabel !== "Unknown"
+              ? `${osLabel} Desktop`
+              : "Desktop App"
+            : `${rawDev} (${osLabel})`;
+        sub.textContent = `${item.session.artist || "Unknown"} · ${devLabel}`;
         left.append(title, sub);
         const right = document.createElement("span");
         right.className = "pill live";
