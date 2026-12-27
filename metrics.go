@@ -1,8 +1,12 @@
 package main
 
 import (
+	"io"
 	"math"
+	"net"
+	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +32,7 @@ type MetricsSnapshot struct {
 	ActiveStreams     int64     `json:"activeStreams"`
 	GOOS              string    `json:"goos"`
 	GOARCH            string    `json:"goarch"`
+	PublicIP          string    `json:"publicIp,omitempty"`
 	CPUHistory        []float64 `json:"cpuHistory"`
 	RAMHistory        []float64 `json:"ramHistory"`
 	SpeedHistory      []float64 `json:"speedHistory"`
@@ -48,6 +53,27 @@ type MetricsCollector struct {
 	cpuHist       []float64
 	ramHist       []float64
 	speedHist     []float64
+	publicIP      string
+}
+
+func detectPublicIP() string {
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, endpoint := range []string{"https://api.ipify.org", "https://ifconfig.me/ip"} {
+		resp, err := client.Get(endpoint)
+		if err != nil {
+			continue
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 128))
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			continue
+		}
+		candidate := strings.TrimSpace(string(body))
+		if net.ParseIP(candidate) != nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func NewMetricsCollector(dataDir string) *MetricsCollector {
@@ -61,6 +87,14 @@ func NewMetricsCollector(dataDir string) *MetricsCollector {
 	m.prevCPU, m.hasPrevCPU = readCPUSample()
 	m.prevSampleAt = time.Now()
 	m.sample()
+	go func() {
+		if ip := detectPublicIP(); ip != "" {
+			m.mu.Lock()
+			m.publicIP = ip
+			m.latest.PublicIP = ip
+			m.mu.Unlock()
+		}
+	}()
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
@@ -171,6 +205,7 @@ func (m *MetricsCollector) sample() {
 		ActiveStreams:   m.activeStreams.Load(),
 		GOOS:            runtime.GOOS,
 		GOARCH:          runtime.GOARCH,
+		PublicIP:        m.publicIP,
 		CPUHistory:      cpuCopy,
 		RAMHistory:      ramCopy,
 		SpeedHistory:    speedCopy,
