@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -56,14 +55,14 @@ type cacheItem struct {
 }
 
 type TasteEngine struct {
-	db     *sql.DB
+	db     *MazziDB
 	http   *http.Client
 	mu     sync.RWMutex
 	cache  map[string]cacheItem
 	forYou map[string]cacheItem
 }
 
-func NewTasteEngine(db *sql.DB) *TasteEngine {
+func NewTasteEngine(db *MazziDB) *TasteEngine {
 	return &TasteEngine{
 		db: db,
 		http: &http.Client{

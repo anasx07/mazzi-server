@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -83,14 +82,14 @@ func canonicalTrackKey(artist, title string) string {
 // Store handles SQLite persistence (with in-memory index mirror) and local audio file storage.
 type Store struct {
 	mu        sync.RWMutex
-	db        *sql.DB
+	db        *MazziDB
 	dataDir   string
 	tracksDir string
 	library   LibraryState
 	index     map[string]StoredTrack
 }
 
-func NewStore(dataDir string, db *sql.DB) (*Store, error) {
+func NewStore(dataDir string, db *MazziDB) (*Store, error) {
 	tracksDir := filepath.Join(dataDir, "tracks")
 	if err := os.MkdirAll(tracksDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create tracks dir: %w", err)

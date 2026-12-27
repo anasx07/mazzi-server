@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -97,7 +96,7 @@ type sessionEntry struct {
 // AuthManager handles SQLite-backed admin credentials, scoped client tokens, devices, quotas, and sessions.
 type AuthManager struct {
 	mu       sync.RWMutex
-	db       *sql.DB
+	db       *MazziDB
 	data     AuthData
 	sessions map[string]sessionEntry
 }
@@ -216,7 +215,7 @@ func extractDeviceInfo(r *http.Request) DeviceInfo {
 	}
 }
 
-func NewAuthManager(dataDir string, db *sql.DB, envUser, envPass, envAPIKey string) (*AuthManager, error) {
+func NewAuthManager(dataDir string, db *MazziDB, envUser, envPass, envAPIKey string) (*AuthManager, error) {
 	m := &AuthManager{
 		db:       db,
 		sessions: make(map[string]sessionEntry),
