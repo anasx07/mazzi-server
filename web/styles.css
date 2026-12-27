@@ -632,6 +632,23 @@ select:focus {
   background: rgba(239, 68, 68, 0.25);
 }
 
+.btn-xs {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.ip-mask-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-ip-shown {
+  color: var(--accent, #f59e0b);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
 .file-btn {
   text-align: center;
 }

@@ -19,6 +19,33 @@
   const topBackupBtn = document.getElementById("topBackupBtn");
   const topCleanupBtn = document.getElementById("topCleanupBtn");
   const topUpdateBtn = document.getElementById("topUpdateBtn");
+  const infoServerIp = document.getElementById("infoServerIp");
+  const toggleIpBtn = document.getElementById("toggleIpBtn");
+  let ipRevealed = false;
+  let latestServerIp = "";
+
+  function maskIp(ip) {
+    return ip ? "•••.•••.•••.•••" : "—";
+  }
+
+  function renderServerIp() {
+    if (!infoServerIp) return;
+    infoServerIp.textContent = ipRevealed
+      ? latestServerIp || "Unavailable"
+      : maskIp(latestServerIp || "masked");
+    if (toggleIpBtn) {
+      toggleIpBtn.textContent = ipRevealed ? "Hide IP" : "Show IP";
+      toggleIpBtn.classList.toggle("btn-ip-shown", ipRevealed);
+    }
+  }
+
+  if (toggleIpBtn) {
+    toggleIpBtn.onclick = () => {
+      ipRevealed = !ipRevealed;
+      renderServerIp();
+      if (authenticated) void loadClients();
+    };
+  }
 
   const updateBanner = document.getElementById("updateBanner");
   const updateText = document.getElementById("updateText");
@@ -276,6 +303,8 @@
       renderSparkline("sparkSpeed", m.speedHistory, 50, "#3b82f6");
 
       document.getElementById("infoArch").textContent = `${m.goos}/${m.goarch}`;
+      latestServerIp = m.publicIp || "";
+      renderServerIp();
       document.getElementById("infoProcRam").textContent = formatBytes(m.processRamBytes);
       document.getElementById("infoGoroutines").textContent = String(m.goroutines);
       document.getElementById("infoServerUp").textContent = formatUptime(m.serverUptimeSec);
@@ -582,7 +611,7 @@
           title.textContent = `${d.deviceName || d.deviceId}${d.blocked ? " (Blocked)" : ""}`;
           const sub = document.createElement("div");
           sub.className = "track-artist-cell mono";
-          sub.textContent = `${d.deviceOs || "Unknown"} · ${d.appVersion ? "v" + d.appVersion + " · " : ""}${d.lastIp || "—"} · ${formatBytes(d.bytesUsed || 0)} · ${formatRelative(d.lastSeenAt)}`;
+          sub.textContent = `${d.deviceOs || "Unknown"} · ${d.appVersion ? "v" + d.appVersion + " · " : ""}${d.lastIp ? (ipRevealed ? d.lastIp : "•••.•••.•••.•••") : "—"} · ${formatBytes(d.bytesUsed || 0)} · ${formatRelative(d.lastSeenAt)}`;
           info.append(title, sub);
 
           const btns = document.createElement("div");
