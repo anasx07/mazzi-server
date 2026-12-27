@@ -704,6 +704,8 @@ select:focus {
   color: var(--muted);
 }
 
+.data-table th.right,
+.data-table td.right,
 .right {
   text-align: right;
   white-space: nowrap;
@@ -711,6 +713,7 @@ select:focus {
 
 .actions-cell {
   display: inline-flex;
+  justify-content: flex-end;
   gap: 6px;
 }
 
