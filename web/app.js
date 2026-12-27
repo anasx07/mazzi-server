@@ -180,13 +180,30 @@
     switchView(valid ? initial : "overview");
   }
 
+  const reconnectBanner = document.getElementById("reconnectBanner");
+  function setReconnecting(active) {
+    if (reconnectBanner) reconnectBanner.hidden = !active;
+  }
+
   async function apiFetch(url, options = {}) {
-    const res = await fetch(url, { credentials: "same-origin", ...options });
+    let res;
+    try {
+      res = await fetch(url, { credentials: "same-origin", ...options });
+    } catch (err) {
+      setReconnecting(true);
+      throw err;
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      setReconnecting(true);
+      throw new Error(`HTTP ${res.status} (server restarting)`);
+    }
     if (res.status === 401 && url !== "/api/auth/login") {
+      setReconnecting(false);
       showLogin();
       throw new Error("Please sign in");
     }
     if (!res.ok) {
+      setReconnecting(false);
       let msg = `HTTP ${res.status}`;
       try {
         const d = await res.json();
@@ -196,6 +213,7 @@
       }
       throw new Error(msg);
     }
+    setReconnecting(false);
     return res.json();
   }
 
