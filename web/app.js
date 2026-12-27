@@ -60,8 +60,19 @@
   const currentPasswordInput = document.getElementById("currentPassword");
   const newPasswordInput = document.getElementById("newPassword");
   const apiKeyDisplay = document.getElementById("apiKeyDisplay");
+  const toggleKeyBtn = document.getElementById("toggleKeyBtn");
   const copyKeyBtn = document.getElementById("copyKeyBtn");
   const rotateKeyBtn = document.getElementById("rotateKeyBtn");
+  let apiKeyRevealed = false;
+
+  if (toggleKeyBtn && apiKeyDisplay) {
+    toggleKeyBtn.onclick = () => {
+      apiKeyRevealed = !apiKeyRevealed;
+      apiKeyDisplay.type = apiKeyRevealed ? "text" : "password";
+      toggleKeyBtn.textContent = apiKeyRevealed ? "Hide" : "Show";
+      toggleKeyBtn.classList.toggle("btn-ip-shown", apiKeyRevealed);
+    };
+  }
   const backupBtn = document.getElementById("backupBtn");
   const restoreFile = document.getElementById("restoreFile");
   const cleanupBtn = document.getElementById("cleanupBtn");
@@ -1194,8 +1205,11 @@
       await navigator.clipboard.writeText(apiKeyDisplay.value);
       showToast("API key copied");
     } catch {
+      const prevType = apiKeyDisplay.type;
+      apiKeyDisplay.type = "text";
       apiKeyDisplay.select();
       document.execCommand("copy");
+      apiKeyDisplay.type = prevType;
       showToast("API key copied");
     }
   };
