@@ -302,8 +302,14 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Allow up to 150 MB uploads per track (FLAC/WAV support).
+	// Enforce a hard 100 MB cap per uploaded audio track to protect VPS disk.
+	const maxUploadBytes int64 = 100 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if strings.Contains(err.Error(), "http: request body too large") {
+			writeError(w, http.StatusRequestEntityTooLarge, "upload exceeds 100 MB limit")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid multipart form: "+err.Error())
 		return
 	}
