@@ -529,7 +529,36 @@ func (s *Store) TouchTrack(id string) {
 	_, _ = s.db.Exec(`UPDATE tracks SET last_played_at = ?, play_count = play_count + 1 WHERE id = ?`, now, targetID)
 }
 
-// CleanupCache evicts unpinned tracks exceeding maxAgeDays (TTL) and/or maxCacheGB (LRU).
+// CleanupTempFiles removes leftover .tmp files from interrupted uploads on startup.
+func (s *Store) CleanupTempFiles() (int, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entries, err := os.ReadDir(s.tracksDir)
+	if err != nil {
+		return 0, 0
+	}
+	removed := 0
+	var freed int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".tmp") {
+			continue
+		}
+		full := filepath.Join(s.tracksDir, e.Name())
+		var sz int64
+		if info, err := e.Info(); err == nil {
+			sz = info.Size()
+		}
+		if err := os.Remove(full); err == nil {
+			removed++
+			freed += sz
+		}
+	}
+	return removed, freed
+}
+
+// CleanupCache evicts unpinned tracks exceeding maxAgeDays (TTL) and/or maxCacheGB (LRU),
+// and also removes unindexed orphan files in tracksDir (skipping recent .tmp uploads).
 func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -591,6 +620,37 @@ func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 		totalBytes -= c.track.SizeBytes
 		res.RemovedCount++
 		res.FreedBytes += c.track.SizeBytes
+	}
+
+	// Remove unindexed orphan files in tracksDir (skip active .tmp files newer than 10 min)
+	knownFiles := make(map[string]struct{}, len(s.index))
+	for _, t := range s.index {
+		if t.FileName != "" {
+			knownFiles[t.FileName] = struct{}{}
+		}
+	}
+	if entries, err := os.ReadDir(s.tracksDir); err == nil {
+		cutoff := time.Now().Add(-10 * time.Minute)
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			if _, ok := knownFiles[name]; ok {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(name), ".tmp") && info.ModTime().After(cutoff) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(s.tracksDir, name)); err == nil {
+				res.RemovedCount++
+				res.FreedBytes += info.Size()
+			}
+		}
 	}
 
 	if totalBytes < 0 {
