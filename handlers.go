@@ -214,25 +214,29 @@ func (s *Server) handleRotateAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	tools := DetectTools()
-	tracks, playlists, bytes := s.store.Stats()
 	settings := s.store.GetSettings()
+	var tools ToolStatus
+	if settings.ServerDownloadsEnabled {
+		tools = DetectToolsCached(r.URL.Query().Get("refresh") == "1")
+	}
+	tracks, playlists, bytes := s.store.Stats()
 	writeJSON(w, http.StatusOK, HealthResponse{
-		Status:          "ok",
-		Version:         serverVersion,
-		AuthEnabled:     true,
-		TrackCount:      tracks,
-		PlaylistCount:   playlists,
-		StorageBytes:    bytes,
-		YtDlpAvailable:  tools.YtDlpAvailable,
-		YtDlpCommand:    tools.YtDlpLabel,
-		YtDlpVersion:    tools.YtDlpVersion,
-		FFmpegAvailable: tools.FFmpegAvailable,
-		FFmpegVersion:   tools.FFmpegVersion,
-		QueuedJobs:      s.downloader.QueuedCount(),
-		MaxCacheGB:      s.maxCacheGB,
-		MaxAgeDays:      s.maxAgeDays,
-		AudioQuality:    settings.AudioQuality,
+		Status:                 "ok",
+		Version:                serverVersion,
+		AuthEnabled:            true,
+		TrackCount:             tracks,
+		PlaylistCount:          playlists,
+		StorageBytes:           bytes,
+		YtDlpAvailable:         tools.YtDlpAvailable,
+		YtDlpCommand:           tools.YtDlpLabel,
+		YtDlpVersion:           tools.YtDlpVersion,
+		FFmpegAvailable:        tools.FFmpegAvailable,
+		FFmpegVersion:          tools.FFmpegVersion,
+		QueuedJobs:             s.downloader.QueuedCount(),
+		MaxCacheGB:             s.maxCacheGB,
+		MaxAgeDays:             s.maxAgeDays,
+		AudioQuality:           settings.AudioQuality,
+		ServerDownloadsEnabled: settings.ServerDownloadsEnabled,
 	})
 }
 
@@ -243,16 +247,20 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var req struct {
-		AudioQuality string `json:"audioQuality"`
+		AudioQuality           string `json:"audioQuality"`
+		ServerDownloadsEnabled *bool  `json:"serverDownloadsEnabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	saved, err := s.store.SaveSettings(req.AudioQuality)
+	saved, err := s.store.SaveSettings(req.AudioQuality, req.ServerDownloadsEnabled)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if req.ServerDownloadsEnabled != nil {
+		InvalidateToolsCache()
 	}
 	writeJSON(w, http.StatusOK, saved)
 }
@@ -539,6 +547,10 @@ func (s *Server) handleDeleteTrack(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleEnqueueDownload(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
+	if !s.store.GetSettings().ServerDownloadsEnabled {
+		writeError(w, http.StatusForbidden, "Server-side downloads (yt-dlp/FFmpeg) are disabled. Enable them in Panel Settings if hosting on your home PC, or use Mazzi Desktop.")
+		return
+	}
 	var req struct {
 		TrackID  string `json:"trackId"`
 		Title    string `json:"title"`
