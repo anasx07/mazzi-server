@@ -466,7 +466,8 @@
                 <h2>Master Admin API Key</h2>
                 <p class="muted">Global admin Bearer token for scripts &amp; legacy setups (untracked traffic). For Desktop, iPhone &amp; other devices, create scoped tokens in the <strong>Clients</strong> tab.</p>
                 <div class="key-row">
-                  <input id="apiKeyDisplay" type="text" readonly class="mono" />
+                  <input id="apiKeyDisplay" type="password" readonly autocomplete="off" class="mono" />
+                  <button id="toggleKeyBtn" type="button" class="btn btn-ghost" title="Show/hide Master Admin API Key">Show</button>
                   <button id="copyKeyBtn" type="button" class="btn btn-ghost">Copy</button>
                 </div>
                 <button id="rotateKeyBtn" type="button" class="btn btn-danger">Rotate Master Key</button>
