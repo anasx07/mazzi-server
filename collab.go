@@ -76,19 +76,23 @@ func (s *Server) loadCollabDTO(id, viewerID string, includeTracks bool) (CollabP
 		AvatarURL:   s.collabAvatarURL(dto.OwnerID),
 		IsOwner:     true,
 	}}
+	var memberIDs []string
 	if rows, err := s.store.db.Query(`SELECT client_id FROM collab_members WHERE playlist_id = ? ORDER BY added_at ASC`, id); err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var cid string
 			if err := rows.Scan(&cid); err == nil && cid != dto.OwnerID {
-				dto.Members = append(dto.Members, CollabMemberInfo{
-					ID:          cid,
-					DisplayName: s.resolveDisplayName(cid),
-					AvatarURL:   s.collabAvatarURL(cid),
-					IsOwner:     false,
-				})
+				memberIDs = append(memberIDs, cid)
 			}
 		}
+		rows.Close()
+	}
+	for _, cid := range memberIDs {
+		dto.Members = append(dto.Members, CollabMemberInfo{
+			ID:          cid,
+			DisplayName: s.resolveDisplayName(cid),
+			AvatarURL:   s.collabAvatarURL(cid),
+			IsOwner:     false,
+		})
 	}
 
 	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM collab_tracks WHERE playlist_id = ?`, id).Scan(&dto.TrackCount)
@@ -102,30 +106,37 @@ func (s *Server) loadCollabDTO(id, viewerID string, includeTracks bool) (CollabP
 	}
 
 	if includeTracks {
-		dto.Tracks = make([]CollabTrackEntry, 0, dto.TrackCount)
+		type rawCollabRow struct {
+			raw     string
+			addedBy string
+			addedAt int64
+		}
+		var rawRows []rawCollabRow
 		if rows, err := s.store.db.Query(`
 			SELECT track_json, added_by, added_at
 			FROM collab_tracks WHERE playlist_id = ? ORDER BY added_at ASC`, id,
 		); err == nil {
-			defer rows.Close()
 			for rows.Next() {
-				var raw, addedBy string
-				var addedAt int64
-				if err := rows.Scan(&raw, &addedBy, &addedAt); err != nil {
-					continue
+				var rr rawCollabRow
+				if err := rows.Scan(&rr.raw, &rr.addedBy, &rr.addedAt); err == nil {
+					rawRows = append(rawRows, rr)
 				}
-				var tm TrackMetadata
-				if json.Unmarshal([]byte(raw), &tm) != nil {
-					continue
-				}
-				dto.Tracks = append(dto.Tracks, CollabTrackEntry{
-					Track:         tm,
-					AddedBy:       addedBy,
-					AddedByName:   s.resolveDisplayName(addedBy),
-					AddedByAvatar: s.collabAvatarURL(addedBy),
-					AddedAt:       addedAt,
-				})
 			}
+			rows.Close()
+		}
+		dto.Tracks = make([]CollabTrackEntry, 0, len(rawRows))
+		for _, rr := range rawRows {
+			var tm TrackMetadata
+			if json.Unmarshal([]byte(rr.raw), &tm) != nil {
+				continue
+			}
+			dto.Tracks = append(dto.Tracks, CollabTrackEntry{
+				Track:         tm,
+				AddedBy:       rr.addedBy,
+				AddedByName:   s.resolveDisplayName(rr.addedBy),
+				AddedByAvatar: s.collabAvatarURL(rr.addedBy),
+				AddedAt:       rr.addedAt,
+			})
 		}
 	}
 

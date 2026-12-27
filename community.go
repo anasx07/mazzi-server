@@ -104,7 +104,6 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 		SELECT track_id, COUNT(*) FROM taste_events
 		WHERE event_type = 'play'
 		GROUP BY track_id`); err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var tid string
 			var cnt int
@@ -112,6 +111,7 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 				playCounts[tid] = cnt
 			}
 		}
+		rows.Close()
 	}
 
 	stored := s.store.ListTracks()
@@ -171,7 +171,6 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 	likeCounts := make(map[string]int)
 	likesByClient := make(map[string]map[string]bool)
 	if rows, err := s.store.db.Query(`SELECT client_id, owner_id, playlist_id FROM playlist_likes`); err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var cid, oid, pid string
 			if err := rows.Scan(&cid, &oid, &pid); err == nil {
@@ -183,13 +182,13 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 				likesByClient[cid][key] = true
 			}
 		}
+		rows.Close()
 	}
 	myLikes := likesByClient[myClientID]
 
 	// Community Public Playlists (from all clients' libraries; nil isPublic defaults to true)
 	publicPlaylists := make([]CommunityPlaylist, 0)
 	if rows, err := s.store.db.Query(`SELECT key, value_json FROM library_kv`); err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var kvKey, rawJSON string
 			if err := rows.Scan(&kvKey, &rawJSON); err != nil {
@@ -237,6 +236,7 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		}
+		rows.Close()
 	}
 	sort.Slice(publicPlaylists, func(i, j int) bool {
 		if publicPlaylists[i].LikesCount != publicPlaylists[j].LikesCount {
