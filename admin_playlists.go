@@ -307,9 +307,10 @@ func (s *Server) handleAdminCreatePlaylist(w http.ResponseWriter, r *http.Reques
 		ImportedAt:  now,
 	}
 
-	lib := s.store.GetLibraryForClient("")
-	lib.Playlists = append([]PlaylistMetadata{pl}, lib.Playlists...)
-	if err := s.store.SaveLibraryForClient("", lib); err != nil {
+	if err := s.store.UpdateLibraryForClient("", func(lib *LibraryState) error {
+		lib.Playlists = append([]PlaylistMetadata{pl}, lib.Playlists...)
+		return nil
+	}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": fmt.Sprintf("failed to save playlist: %v", err)})
 		return
 	}
@@ -340,30 +341,30 @@ func (s *Server) handleAdminUpdatePlaylist(w http.ResponseWriter, r *http.Reques
 	if ownerID == "admin" || ownerID == "default" {
 		clientKey = ""
 	}
-	lib := s.store.GetLibraryForClient(clientKey)
-	found := false
-	for i := range lib.Playlists {
-		if lib.Playlists[i].ID == playlistID {
-			if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
-				lib.Playlists[i].Name = strings.TrimSpace(*body.Name)
+	errNotFound := fmt.Errorf("playlist not found")
+	err := s.store.UpdateLibraryForClient(clientKey, func(lib *LibraryState) error {
+		for i := range lib.Playlists {
+			if lib.Playlists[i].ID == playlistID {
+				if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
+					lib.Playlists[i].Name = strings.TrimSpace(*body.Name)
+				}
+				if body.Description != nil {
+					lib.Playlists[i].Description = strings.TrimSpace(*body.Description)
+				}
+				if body.IsPublic != nil {
+					v := *body.IsPublic
+					lib.Playlists[i].IsPublic = &v
+				}
+				return nil
 			}
-			if body.Description != nil {
-				lib.Playlists[i].Description = strings.TrimSpace(*body.Description)
-			}
-			if body.IsPublic != nil {
-				v := *body.IsPublic
-				lib.Playlists[i].IsPublic = &v
-			}
-			found = true
-			break
 		}
-	}
-	if !found {
+		return errNotFound
+	})
+	if err == errNotFound {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
 		return
 	}
-
-	if err := s.store.SaveLibraryForClient(clientKey, lib); err != nil {
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -380,30 +381,37 @@ func (s *Server) handleAdminDeletePlaylist(w http.ResponseWriter, r *http.Reques
 	}
 
 	clientKey := ownerID
+	normalizedOwner := ownerID
 	if ownerID == "admin" || ownerID == "default" {
 		clientKey = ""
+		normalizedOwner = "admin"
 	}
-	lib := s.store.GetLibraryForClient(clientKey)
-	next := make([]PlaylistMetadata, 0, len(lib.Playlists))
-	removed := false
-	for _, pl := range lib.Playlists {
-		if pl.ID == playlistID {
-			removed = true
-			continue
+	errNotFound := fmt.Errorf("playlist not found")
+	err := s.store.UpdateLibraryForClient(clientKey, func(lib *LibraryState) error {
+		next := make([]PlaylistMetadata, 0, len(lib.Playlists))
+		removed := false
+		for _, pl := range lib.Playlists {
+			if pl.ID == playlistID {
+				removed = true
+				continue
+			}
+			next = append(next, pl)
 		}
-		next = append(next, pl)
-	}
-	if !removed {
+		if !removed {
+			return errNotFound
+		}
+		lib.Playlists = next
+		return nil
+	})
+	if err == errNotFound {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "playlist not found"})
 		return
 	}
-
-	lib.Playlists = next
-	if err := s.store.SaveLibraryForClient(clientKey, lib); err != nil {
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	_, _ = s.store.db.Exec(`DELETE FROM playlist_likes WHERE owner_id = ? AND playlist_id = ?`, ownerID, playlistID)
+	_, _ = s.store.db.Exec(`DELETE FROM playlist_likes WHERE owner_id = ? AND playlist_id = ?`, normalizedOwner, playlistID)
 	invalidateCommunityCache()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": playlistID, "ownerId": ownerID})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": playlistID, "ownerId": normalizedOwner})
 }
