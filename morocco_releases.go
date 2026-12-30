@@ -54,12 +54,26 @@ type DeezerArtistSearchItem struct {
 }
 
 type moroccoReleasesCacheState struct {
-	mu         sync.RWMutex
-	data       MoroccoReleasesResponse
-	refreshing bool
+	mu           sync.RWMutex
+	data         MoroccoReleasesResponse
+	refreshing   bool
+	debounceTimer *time.Timer
 }
 
 var moroccoReleasesState = &moroccoReleasesCacheState{}
+
+// scheduleMoroccoReleasesRefresh coalesces rapid add/remove edits into a single
+// background refresh after 5 seconds so we never burst Deezer's 50 req/5s quota.
+func (e *TasteEngine) scheduleMoroccoReleasesRefresh() {
+	moroccoReleasesState.mu.Lock()
+	if moroccoReleasesState.debounceTimer != nil {
+		moroccoReleasesState.debounceTimer.Stop()
+	}
+	moroccoReleasesState.debounceTimer = time.AfterFunc(5*time.Second, func() {
+		e.RefreshMoroccoReleases()
+	})
+	moroccoReleasesState.mu.Unlock()
+}
 
 func cleanDeezerArtistID(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -237,23 +251,32 @@ func (e *TasteEngine) RefreshMoroccoReleases() MoroccoReleasesResponse {
 		return cur
 	}
 
-	// Fetch latest 10 releases per artist concurrently (max 6 in flight).
+	// Fetch latest 10 releases per artist concurrently (max 3 in flight with gentle pacing
+	// to stay comfortably below Deezer's 50 requests / 5 seconds quota).
 	type artistAlbumsResult struct {
 		albums []MoroccoReleaseItem
 	}
 	results := make([]artistAlbumsResult, len(pool))
-	sem := make(chan struct{}, 6)
+	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
 	for i, a := range pool {
 		wg.Add(1)
 		go func(idx int, seed artistSeed) {
 			defer wg.Done()
 			sem <- struct{}{}
-			defer func() { <-sem }()
+			defer func() {
+				time.Sleep(120 * time.Millisecond)
+				<-sem
+			}()
 
 			u := "https://api.deezer.com/artist/" + seed.id + "/albums?limit=10"
 			raw, err := e.getJSON(u)
 			if err != nil {
+				return
+			}
+			// Deezer returns {"error": {"type": "Exception", "code": 4, "message": "Quota limit exceeded"}}
+			// with HTTP 200 when rate-limited.
+			if _, hasErr := raw["error"]; hasErr {
 				return
 			}
 			dataArr, _ := raw["data"].([]any)
@@ -325,6 +348,17 @@ func (e *TasteEngine) RefreshMoroccoReleases() MoroccoReleasesResponse {
 			final = allAlbums[:moroccoMaxReleases]
 		} else {
 			final = allAlbums
+		}
+	}
+
+	// Never overwrite a valid cache with an empty result (e.g. transient Deezer rate-limit).
+	if len(final) == 0 {
+		moroccoReleasesState.mu.RLock()
+		prev := moroccoReleasesState.data
+		moroccoReleasesState.mu.RUnlock()
+		if len(prev.Releases) > 0 {
+			log.Printf("charts: Morocco New Releases refresh returned 0 items (likely rate-limited); keeping previous %d cached items", len(prev.Releases))
+			return prev
 		}
 	}
 
@@ -450,7 +484,7 @@ func (s *Server) handleAdminAddMoroccoArtist(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	go s.taste.RefreshMoroccoReleases()
+	s.taste.scheduleMoroccoReleasesRefresh()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"artists": list,
 	})
@@ -478,7 +512,7 @@ func (s *Server) handleAdminDeleteMoroccoArtist(w http.ResponseWriter, r *http.R
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		go s.taste.RefreshMoroccoReleases()
+		s.taste.scheduleMoroccoReleasesRefresh()
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -501,7 +535,16 @@ func (s *Server) handleAdminSearchDeezerArtists(w http.ResponseWriter, r *http.R
 	u := "https://api.deezer.com/search/artist?q=" + url.QueryEscape(q) + "&limit=8"
 	raw, err := s.taste.getJSON(u)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "failed to query Deezer"})
+		// Return 503 (not 502) so the panel does not display "server restarting".
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Deezer API temporarily unreachable — try again in a few seconds"})
+		return
+	}
+	if errObj, hasErr := raw["error"].(map[string]any); hasErr {
+		msg, _ := errObj["message"].(string)
+		if msg == "" {
+			msg = "Deezer API rate limit reached — wait a few seconds and retry"
+		}
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": msg})
 		return
 	}
 	arr, _ := raw["data"].([]any)
