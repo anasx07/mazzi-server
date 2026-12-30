@@ -332,6 +332,61 @@ func (s *Store) SaveLibraryForClient(clientID string, lib LibraryState) error {
 	return nil
 }
 
+// UpdateLibraryForClient performs an atomic, mutex-serialized read-modify-write on a
+// client's library (or the admin 'default' library when clientID == "").
+// In-memory s.library is only replaced after the SQLite write succeeds.
+func (s *Store) UpdateLibraryForClient(clientID string, fn func(lib *LibraryState) error) error {
+	key := libraryKeyForClient(clientID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var lib LibraryState
+	if key == "default" {
+		// Deep-copy s.library so fn mutations cannot race or leak on error.
+		if snap, err := json.Marshal(s.library); err == nil {
+			_ = json.Unmarshal(snap, &lib)
+		}
+	} else {
+		var raw string
+		if err := s.db.QueryRow(`SELECT value_json FROM library_kv WHERE key = ?`, key).Scan(&raw); err == nil {
+			_ = json.Unmarshal([]byte(raw), &lib)
+		}
+	}
+	if lib.Playlists == nil {
+		lib.Playlists = []PlaylistMetadata{}
+	}
+	if lib.SavedTracks == nil {
+		lib.SavedTracks = []TrackMetadata{}
+	}
+
+	if err := fn(&lib); err != nil {
+		return err
+	}
+	if lib.Playlists == nil {
+		lib.Playlists = []PlaylistMetadata{}
+	}
+	if lib.SavedTracks == nil {
+		lib.SavedTracks = []TrackMetadata{}
+	}
+
+	raw, err := json.Marshal(lib)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`
+		INSERT INTO library_kv (key, value_json, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+		key, string(raw), time.Now().UnixMilli(),
+	); err != nil {
+		return err
+	}
+	if key == "default" {
+		s.library = lib
+	}
+	return nil
+}
+
 func (s *Store) ListTracks() []StoredTrack {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
