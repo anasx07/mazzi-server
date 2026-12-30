@@ -234,6 +234,20 @@
       throw err;
     }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
+      // If Mazzi Server itself returned a structured JSON error (e.g. upstream Deezer 503),
+      // surface that message without showing the false "server restarting" banner.
+      const ct = res.headers.get("content-type") || "";
+      if (ct.includes("application/json")) {
+        setReconnecting(false);
+        let msg = `HTTP ${res.status}`;
+        try {
+          const d = await res.json();
+          if (d && d.error) msg = d.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
       setReconnecting(true);
       throw new Error(`HTTP ${res.status} (server restarting)`);
     }
@@ -345,6 +359,20 @@
   const selectedTrackIds = new Set();
   let lastFilteredTrackIds = [];
   let bulkConfirmTimer = null;
+  let bulkArmed = false;
+
+  function resetBulkConfirm() {
+    bulkArmed = false;
+    if (bulkConfirmTimer) {
+      clearTimeout(bulkConfirmTimer);
+      bulkConfirmTimer = null;
+    }
+    if (bulkDeleteBtn && !bulkDeleteBtn.disabled) {
+      bulkDeleteBtn.textContent = "Delete Selected";
+    } else if (bulkDeleteBtn) {
+      bulkDeleteBtn.textContent = "Delete Selected";
+    }
+  }
 
   function syncArtistFilterOptions() {
     if (!artistFilterSelect) return;
@@ -384,6 +412,7 @@
 
   function updateBulkBar() {
     if (!bulkBar || !bulkCountLabel) return;
+    resetBulkConfirm();
     const count = selectedTrackIds.size;
     bulkBar.hidden = count === 0;
     if (count > 0) {
@@ -426,25 +455,22 @@
     };
   }
   if (bulkDeleteBtn) {
-    let armed = false;
     bulkDeleteBtn.onclick = async () => {
       const { deleteCount, pinnedCount, skip } = getBulkBreakdown();
       if (deleteCount === 0) return;
-      if (!armed) {
-        armed = true;
+      if (!bulkArmed) {
+        bulkArmed = true;
         bulkDeleteBtn.textContent =
           skip && pinnedCount > 0
             ? `Confirm Delete (${deleteCount}, skip ${pinnedCount} pinned)`
             : `Confirm Delete (${deleteCount})`;
         if (bulkConfirmTimer) clearTimeout(bulkConfirmTimer);
         bulkConfirmTimer = setTimeout(() => {
-          armed = false;
-          bulkDeleteBtn.textContent = "Delete Selected";
+          resetBulkConfirm();
         }, 4000);
         return;
       }
-      armed = false;
-      if (bulkConfirmTimer) clearTimeout(bulkConfirmTimer);
+      resetBulkConfirm();
       bulkDeleteBtn.disabled = true;
       bulkDeleteBtn.textContent = "Deleting...";
       try {
@@ -717,6 +743,13 @@
     try {
       const data = await apiFetch("/api/tracks");
       allTracks = data.tracks || [];
+      const validIds = new Set(allTracks.map((t) => t.id));
+      for (const id of Array.from(selectedTrackIds)) {
+        if (!validIds.has(id)) selectedTrackIds.delete(id);
+      }
+      for (const id of Array.from(selectedNewPlTrackIds)) {
+        if (!validIds.has(id)) selectedNewPlTrackIds.delete(id);
+      }
       syncArtistFilterOptions();
       renderTracks();
       renderNewPlTrackPicker();
