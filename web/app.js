@@ -1183,9 +1183,157 @@
     }
   };
 
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  async function loadMoroccoArtists() {
+    const statusEl = document.getElementById("moroccoReleasesStatus");
+    const countEl = document.getElementById("moroccoSeedCount");
+    const listEl = document.getElementById("moroccoSeedList");
+    if (!listEl) return;
+    try {
+      const data = await apiFetch("/api/admin/morocco/artists");
+      const artists = Array.isArray(data.artists) ? data.artists : [];
+      if (countEl) countEl.textContent = String(artists.length);
+      if (statusEl) {
+        const updated = data.updatedAt ? new Date(data.updatedAt).toLocaleString() : "never";
+        statusEl.textContent = `Cached every 6h · ${data.releaseCount || 0} releases from ${data.artistsUsed || 0} artists · Updated: ${updated}`;
+      }
+      if (artists.length === 0) {
+        listEl.innerHTML = `<span class="muted" style="font-size:12px">No custom artists yet — search above to add Moroccan artists (auto-merged with Top Morocco charts &amp; playlists).</span>`;
+        return;
+      }
+      listEl.innerHTML = artists
+        .map((a) => {
+          const pic = a.picture
+            ? `<img src="${escapeHtml(a.picture)}" alt="" style="width:22px;height:22px;border-radius:50%;object-fit:cover" />`
+            : "";
+          return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 5px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);font-size:12px">
+            ${pic}
+            <span>${escapeHtml(a.name)}</span>
+            <button type="button" data-remove-morocco-id="${escapeHtml(a.id)}" title="Remove ${escapeHtml(a.name)}" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:0 2px">&times;</button>
+          </span>`;
+        })
+        .join("");
+      listEl.querySelectorAll("[data-remove-morocco-id]").forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-remove-morocco-id");
+          if (!id) return;
+          btn.disabled = true;
+          try {
+            await apiFetch(`/api/admin/morocco/artists/${encodeURIComponent(id)}`, { method: "DELETE" });
+            showToast("Artist removed — releases refreshing");
+            await loadMoroccoArtists();
+          } catch (err) {
+            showToast(`Remove failed: ${err.message}`);
+            btn.disabled = false;
+          }
+        };
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  const moroccoSearchInput = document.getElementById("moroccoArtistSearchInput");
+  const moroccoSearchBtn = document.getElementById("moroccoArtistSearchBtn");
+  const moroccoResultsEl = document.getElementById("moroccoArtistResults");
+  const refreshMoroccoBtn = document.getElementById("refreshMoroccoReleasesBtn");
+
+  async function runMoroccoArtistSearch() {
+    if (!moroccoSearchInput || !moroccoResultsEl) return;
+    const q = moroccoSearchInput.value.trim();
+    if (!q) {
+      moroccoResultsEl.innerHTML = "";
+      return;
+    }
+    if (moroccoSearchBtn) moroccoSearchBtn.disabled = true;
+    moroccoResultsEl.innerHTML = `<span class="muted" style="font-size:12px">Searching Deezer...</span>`;
+    try {
+      const data = await apiFetch(`/api/admin/deezer/artists?q=${encodeURIComponent(q)}`);
+      const items = Array.isArray(data.artists) ? data.artists : [];
+      if (items.length === 0) {
+        moroccoResultsEl.innerHTML = `<span class="muted" style="font-size:12px">No matching Deezer artists found.</span>`;
+        return;
+      }
+      moroccoResultsEl.innerHTML = items
+        .map((a) => {
+          const pic = a.picture
+            ? `<img src="${escapeHtml(a.picture)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover" />`
+            : "";
+          const fans = a.nbFan ? `${Math.round(a.nbFan / 1000)}K fans` : "";
+          return `<div style="display:inline-flex;align-items:center;gap:8px;padding:5px 8px;border-radius:10px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.22);font-size:12px">
+            ${pic}
+            <div style="display:flex;flex-direction:column;line-height:1.15">
+              <strong>${escapeHtml(a.name)}</strong>
+              <span class="muted" style="font-size:10px">${escapeHtml(a.id)}${fans ? " · " + fans : ""}</span>
+            </div>
+            <button type="button" class="btn btn-accent" style="padding:3px 9px;font-size:11px" data-add-id="${escapeHtml(a.id)}" data-add-name="${escapeHtml(a.name)}" data-add-pic="${escapeHtml(a.picture || "")}">+ Add</button>
+          </div>`;
+        })
+        .join("");
+      moroccoResultsEl.querySelectorAll("[data-add-id]").forEach((btn) => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute("data-add-id");
+          const name = btn.getAttribute("data-add-name");
+          const picture = btn.getAttribute("data-add-pic") || "";
+          btn.disabled = true;
+          try {
+            const res = await apiFetch("/api/admin/morocco/artists", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id, name, picture }),
+            });
+            showToast(res.duplicate ? `${name} is already in the list` : `Added ${name} — releases refreshing`);
+            await loadMoroccoArtists();
+          } catch (err) {
+            showToast(`Add failed: ${err.message}`);
+            btn.disabled = false;
+          }
+        };
+      });
+    } catch (err) {
+      moroccoResultsEl.innerHTML = `<span class="muted" style="font-size:12px">Search failed: ${escapeHtml(err.message)}</span>`;
+    } finally {
+      if (moroccoSearchBtn) moroccoSearchBtn.disabled = false;
+    }
+  }
+
+  if (moroccoSearchBtn) {
+    moroccoSearchBtn.onclick = () => runMoroccoArtistSearch();
+  }
+  if (moroccoSearchInput) {
+    moroccoSearchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        runMoroccoArtistSearch();
+      }
+    });
+  }
+  if (refreshMoroccoBtn) {
+    refreshMoroccoBtn.onclick = async () => {
+      refreshMoroccoBtn.disabled = true;
+      try {
+        const res = await apiFetch("/api/admin/morocco/releases/refresh", { method: "POST" });
+        showToast(`Refreshed ${res.releases ? res.releases.length : 0} Morocco releases`);
+        await loadMoroccoArtists();
+      } catch (err) {
+        showToast(`Refresh failed: ${err.message}`);
+      } finally {
+        refreshMoroccoBtn.disabled = false;
+      }
+    };
+  }
+
   async function refreshAll() {
     if (!authenticated) return;
-    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs(), loadClients(), loadLogs(), loadSettings()]);
+    await Promise.all([loadHealth(), loadMetrics(), loadTracks(), loadJobs(), loadClients(), loadLogs(), loadSettings(), loadMoroccoArtists()]);
   }
 
   // Events

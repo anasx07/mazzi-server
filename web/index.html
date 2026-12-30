@@ -530,6 +530,23 @@
                 </label>
               </div>
             </div>
+
+            <div class="panel-card">
+              <div class="card-head" style="margin-bottom:8px;flex-wrap:wrap;gap:10px">
+                <div>
+                  <h2>Morocco New Releases &amp; Artists</h2>
+                  <p class="muted" id="moroccoReleasesStatus" style="margin:4px 0 0">Cached every 6 hours · Merge custom artists with Morocco charts &amp; playlists (deduplicated automatically).</p>
+                </div>
+                <button id="refreshMoroccoReleasesBtn" type="button" class="btn btn-ghost">Refresh Releases Now</button>
+              </div>
+              <div class="quality-row" style="margin-bottom:10px;align-items:stretch">
+                <input id="moroccoArtistSearchInput" type="text" placeholder="Search Deezer artist (e.g. ElGrandeToto, Stormy, Shaw)..." style="flex:1;min-width:220px" />
+                <button id="moroccoArtistSearchBtn" type="button" class="btn btn-accent">Search Artist</button>
+              </div>
+              <div id="moroccoArtistResults" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px"></div>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px">Custom Seed Artists (<span id="moroccoSeedCount">0</span>)</div>
+              <div id="moroccoSeedList" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+            </div>
           </section>
 
           <!-- VIEW: API DOCS -->
@@ -558,6 +575,11 @@
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/taste/for-you</td><td>Client / Admin</td><td>Personalized Made For You feed (2h cached)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/radio</td><td>Client / Admin</td><td>Infinite Autoplay / Deezer Radio tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/charts/morocco</td><td>Client / Admin</td><td>Sub-5ms cached Morocco Top 15 (Apple RSS rank + Deezer metadata)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/charts/morocco/releases</td><td>Client / Admin</td><td>Cached New Releases in Morocco (6h TTL, seed artists + charts)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/admin/morocco/artists</td><td>Admin</td><td>List custom Morocco seed artists &amp; cache status</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/admin/morocco/artists</td><td>Admin</td><td>Add Deezer artist to Morocco seed list (auto-refreshes cache)</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/admin/morocco/artists/{id}</td><td>Admin</td><td>Remove artist from Morocco seed list</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/admin/deezer/artists?q=</td><td>Admin</td><td>Search Deezer artists with photo &amp; fan count</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/me/stats</td><td>Client / Admin</td><td>Personal listening stats, top 10 tracks/artists, streak, contributions &amp; quota (?range=7d|30d|all)</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/community/feed</td><td>Client / Admin</td><td>Most played tracks, fresh uploads &amp; public playlists (30s cached, sorted by likes)</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/playlists/{ownerId}/{playlistId}/like</td><td>Client / Admin</td><td>Toggle like/unlike on a community public playlist</td></tr>
