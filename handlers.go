@@ -670,16 +670,21 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	var body struct {
-		Library LibraryState `json:"library"`
+		Library *LibraryState `json:"library"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid backup JSON: "+err.Error())
 		return
 	}
-	if err := s.store.SaveLibrary(body.Library); err != nil {
+	if body.Library == nil || (body.Library.Playlists == nil && body.Library.SavedTracks == nil) {
+		writeError(w, http.StatusBadRequest, "invalid backup file: missing library playlists or savedTracks")
+		return
+	}
+	if err := s.store.SaveLibrary(*body.Library); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	invalidateCommunityCache()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"playlists":   len(body.Library.Playlists),

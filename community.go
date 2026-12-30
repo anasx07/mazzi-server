@@ -20,6 +20,19 @@ var communityCache = struct {
 	likesByClient   map[string]map[string]bool
 }{}
 
+func sanitizePublicTracks(tracks []TrackMetadata) []TrackMetadata {
+	if len(tracks) == 0 {
+		return []TrackMetadata{}
+	}
+	out := make([]TrackMetadata, len(tracks))
+	for i, t := range tracks {
+		t.LocalAudioPath = nil
+		t.LocalCoverPath = nil
+		out[i] = t
+	}
+	return out
+}
+
 func invalidateCommunityCache() {
 	communityCache.mu.Lock()
 	communityCache.fetchedAt = time.Time{}
@@ -231,7 +244,7 @@ func (s *Server) handleCommunityFeed(w http.ResponseWriter, r *http.Request) {
 					TrackCount:  len(pl.Tracks),
 					LikesCount:  likeCounts[likeKey],
 					IsLiked:     myLikes[likeKey],
-					Tracks:      pl.Tracks,
+					Tracks:      sanitizePublicTracks(pl.Tracks),
 					ImportedAt:  pl.ImportedAt,
 				})
 			}
