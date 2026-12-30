@@ -365,15 +365,39 @@
     if (current && artistSet.has(current)) artistFilterSelect.value = current;
   }
 
+  function getBulkBreakdown() {
+    const skip = bulkSkipPinned ? bulkSkipPinned.checked : true;
+    let total = 0;
+    let pinnedCount = 0;
+    let deleteCount = 0;
+    let deleteBytes = 0;
+    for (const t of allTracks) {
+      if (!selectedTrackIds.has(t.id)) continue;
+      total++;
+      if (t.pinned) pinnedCount++;
+      if (skip && t.pinned) continue;
+      deleteCount++;
+      deleteBytes += t.sizeBytes || 0;
+    }
+    return { total, pinnedCount, deleteCount, deleteBytes, skip };
+  }
+
   function updateBulkBar() {
     if (!bulkBar || !bulkCountLabel) return;
     const count = selectedTrackIds.size;
     bulkBar.hidden = count === 0;
     if (count > 0) {
-      const bytes = allTracks
-        .filter((t) => selectedTrackIds.has(t.id))
-        .reduce((s, t) => s + (t.sizeBytes || 0), 0);
-      bulkCountLabel.textContent = `${count} selected · ${formatBytes(bytes)}`;
+      const { pinnedCount, deleteCount, deleteBytes, skip } = getBulkBreakdown();
+      if (skip && pinnedCount > 0) {
+        bulkCountLabel.textContent = `${deleteCount} will be deleted (${formatBytes(deleteBytes)}) · ${pinnedCount} pinned protected`;
+      } else if (!skip && pinnedCount > 0) {
+        bulkCountLabel.textContent = `${deleteCount} will be deleted (${formatBytes(deleteBytes)}) · includes ${pinnedCount} pinned`;
+      } else {
+        bulkCountLabel.textContent = `${deleteCount} selected · ${formatBytes(deleteBytes)}`;
+      }
+      if (bulkDeleteBtn) {
+        bulkDeleteBtn.disabled = deleteCount === 0;
+      }
     }
     if (selectAllTracksCb) {
       const visibleSelected = lastFilteredTrackIds.filter((id) => selectedTrackIds.has(id)).length;
@@ -382,6 +406,7 @@
     }
   }
 
+  if (bulkSkipPinned) bulkSkipPinned.addEventListener("change", updateBulkBar);
   if (artistFilterSelect) artistFilterSelect.addEventListener("change", renderTracks);
   if (statusFilterSelect) statusFilterSelect.addEventListener("change", renderTracks);
   if (selectAllTracksCb) {
@@ -403,10 +428,14 @@
   if (bulkDeleteBtn) {
     let armed = false;
     bulkDeleteBtn.onclick = async () => {
-      if (selectedTrackIds.size === 0) return;
+      const { deleteCount, pinnedCount, skip } = getBulkBreakdown();
+      if (deleteCount === 0) return;
       if (!armed) {
         armed = true;
-        bulkDeleteBtn.textContent = `Confirm Delete (${selectedTrackIds.size})`;
+        bulkDeleteBtn.textContent =
+          skip && pinnedCount > 0
+            ? `Confirm Delete (${deleteCount}, skip ${pinnedCount} pinned)`
+            : `Confirm Delete (${deleteCount})`;
         if (bulkConfirmTimer) clearTimeout(bulkConfirmTimer);
         bulkConfirmTimer = setTimeout(() => {
           armed = false;
