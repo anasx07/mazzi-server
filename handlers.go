@@ -382,15 +382,29 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 	}
 	safeID := sanitizeID(rawID)
 
-	// Canonical deduplication: reuse existing file if ISRC or normalized artist::title matches.
+	overwrite := strings.EqualFold(strings.TrimSpace(r.FormValue("overwrite")), "true") || strings.TrimSpace(r.FormValue("overwrite")) == "1"
+
+	// Canonical deduplication: reuse existing file unless caller explicitly requests overwrite (fix wrong audio).
+	var existingForOverwrite StoredTrack
+	var hasExistingForOverwrite bool
 	if existing, found := s.store.FindCanonical(safeID, rawISRC, rawArtist, rawTitle); found {
-		updated, err := s.store.AddAlias(existing.ID, safeID, rawISRC)
-		if err != nil {
-			updated = existing
+		if !overwrite {
+			updated, err := s.store.AddAlias(existing.ID, safeID, rawISRC)
+			if err != nil {
+				updated = existing
+			}
+			w.Header().Set("X-Mazzi-Deduplicated", "true")
+			writeJSON(w, http.StatusOK, updated)
+			return
 		}
-		w.Header().Set("X-Mazzi-Deduplicated", "true")
-		writeJSON(w, http.StatusOK, updated)
-		return
+		if authRes.ClientID != "" && existing.UploadedBy != authRes.ClientID {
+			writeError(w, http.StatusForbidden, "only the admin or original uploader can replace this track")
+			return
+		}
+		existingForOverwrite = existing
+		hasExistingForOverwrite = true
+		// Keep canonical ID stable so playlists and friends point to the fixed track.
+		safeID = existing.ID
 	}
 
 	var durationMs uint64
@@ -421,6 +435,9 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		_ = os.Remove(tmpPath)
 		writeError(w, http.StatusInternalServerError, "failed to finalize audio file")
 		return
+	}
+	if hasExistingForOverwrite && existingForOverwrite.FileName != "" && existingForOverwrite.FileName != fileName {
+		_ = os.Remove(filepath.Join(s.store.TracksDir(), existingForOverwrite.FileName))
 	}
 
 	rawQuality := strings.ToLower(strings.TrimSpace(r.FormValue("audioQuality")))
@@ -470,6 +487,16 @@ func (s *Server) handleUploadTrack(w http.ResponseWriter, r *http.Request) {
 		UploadedAt:   time.Now().UnixMilli(),
 		UploadedBy:   uploaderID,
 		StreamURL:    "/api/stream/" + safeID,
+	}
+	if hasExistingForOverwrite {
+		track.Aliases = existingForOverwrite.Aliases
+		track.LastPlayedAt = existingForOverwrite.LastPlayedAt
+		if track.UploadedBy == "" {
+			track.UploadedBy = existingForOverwrite.UploadedBy
+		}
+		if track.ISRC == "" {
+			track.ISRC = existingForOverwrite.ISRC
+		}
 	}
 	if err := s.store.PutTrack(track); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save track index: "+err.Error())

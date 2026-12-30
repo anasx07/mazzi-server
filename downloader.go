@@ -261,17 +261,25 @@ func (m *DownloadManager) runJob(job DownloadJob) {
 	finalPath := filepath.Join(m.store.TracksDir(), finalName)
 	outTemplate := filepath.Join(m.store.TracksDir(), stem+".%(ext)s")
 
-	searchTarget := strings.TrimSpace(job.Query)
-	if searchTarget == "" {
-		searchTarget = fmt.Sprintf("ytsearch1:%s - %s", strings.TrimSpace(job.Artist), strings.TrimSpace(job.Title))
-	} else if !strings.HasPrefix(searchTarget, "http://") && !strings.HasPrefix(searchTarget, "https://") && !strings.HasPrefix(searchTarget, "ytsearch") {
-		searchTarget = "ytsearch1:" + searchTarget
-	}
-
 	job.Status = "searching"
 	job.Percent = 0
-	job.Message = "Searching audio source..."
+	job.Message = "Finding best audio match..."
 	m.setJob(job)
+
+	searchTarget := strings.TrimSpace(job.Query)
+	if searchTarget == "" {
+		if bestURL, ok := resolveBestYouTubeURL(tools, job.Artist, job.Title, 0); ok {
+			searchTarget = bestURL
+		} else {
+			searchTarget = fmt.Sprintf("ytsearch1:%s - %s", strings.TrimSpace(job.Artist), strings.TrimSpace(job.Title))
+		}
+	} else if !strings.HasPrefix(searchTarget, "http://") && !strings.HasPrefix(searchTarget, "https://") && !strings.HasPrefix(searchTarget, "ytsearch") {
+		if bestURL, ok := resolveBestYouTubeURL(tools, "", searchTarget, 0); ok {
+			searchTarget = bestURL
+		} else {
+			searchTarget = "ytsearch1:" + searchTarget
+		}
+	}
 
 	audioQualityArg := fmt.Sprintf("%dK", preset.BitrateKbps)
 	if preset.Format == "mp3" && preset.BitrateKbps >= 320 {
