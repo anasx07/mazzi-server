@@ -57,6 +57,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
             <span class="nav-label">Library</span>
           </button>
+          <button class="nav-item" data-view="playlists" title="Playlists">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span class="nav-label">Playlists</span>
+          </button>
           <button class="nav-item" data-view="downloads" title="Downloads &amp; Upload">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
             <span class="nav-label">Downloads</span>
@@ -231,20 +235,43 @@
                   <h2>Stored Library</h2>
                   <div class="card-sub" id="libSummary">0 tracks stored</div>
                 </div>
-                <div class="table-controls">
+                <div class="table-controls" style="flex-wrap:wrap;gap:8px">
                   <input id="searchInput" type="search" placeholder="Search title, artist, album..." />
-                  <select id="sortSelect">
+                  <select id="artistFilterSelect" title="Filter by artist">
+                    <option value="">All Artists</option>
+                  </select>
+                  <select id="statusFilterSelect" title="Filter by status">
+                    <option value="">All Status</option>
+                    <option value="pinned">Pinned</option>
+                    <option value="cached">Cached (Unpinned)</option>
+                  </select>
+                  <select id="sortSelect" title="Sort tracks">
                     <option value="recent">Newest uploaded</option>
+                    <option value="oldest">Oldest uploaded</option>
                     <option value="played">Last played</option>
                     <option value="size">Largest file</option>
                     <option value="title">Title A–Z</option>
+                    <option value="artist">Artist A–Z</option>
                   </select>
+                </div>
+              </div>
+              <div id="bulkBar" hidden style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3)">
+                <div style="display:flex;align-items:center;gap:12px;font-size:12px">
+                  <strong id="bulkCountLabel">0 selected</strong>
+                  <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--muted)">
+                    <input id="bulkSkipPinned" type="checkbox" checked /> Skip pinned tracks
+                  </label>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <button id="bulkClearBtn" type="button" class="btn btn-ghost">Clear</button>
+                  <button id="bulkDeleteBtn" type="button" class="btn btn-danger">Delete Selected</button>
                 </div>
               </div>
               <div class="table-wrap">
                 <table class="data-table">
                   <thead>
                     <tr>
+                      <th style="width:34px"><input id="selectAllTracksCb" type="checkbox" title="Select all visible tracks" /></th>
                       <th>Track</th>
                       <th>Album</th>
                       <th>Quality</th>
@@ -255,7 +282,64 @@
                     </tr>
                   </thead>
                   <tbody id="tracksTbody">
-                    <tr><td colspan="7" class="empty">No tracks stored yet.</td></tr>
+                    <tr><td colspan="8" class="empty">No tracks stored yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: PLAYLISTS (Admin Playlists Manager + Official Mazzi Playlist Creator) -->
+          <section id="view-playlists" class="view" hidden>
+            <div class="panel-card" style="margin-bottom:16px">
+              <div class="card-head" style="margin-bottom:10px">
+                <div>
+                  <h2>Create Official Mazzi Playlist</h2>
+                  <p class="muted" style="margin:4px 0 0">Created under the <strong>admin</strong> account — appears to all users with an official <strong>Mazzi</strong> badge.</p>
+                </div>
+              </div>
+              <div class="quality-row" style="flex-wrap:wrap;gap:10px;margin-bottom:10px">
+                <input id="newPlName" type="text" placeholder="Playlist name (e.g. Mazzi Hits 2026)" style="flex:1;min-width:200px" />
+                <input id="newPlDesc" type="text" placeholder="Description (optional)" style="flex:1;min-width:220px" />
+                <input id="newPlCover" type="url" placeholder="Cover URL (optional)" style="flex:1;min-width:200px" />
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+                <input id="newPlTrackSearch" type="search" placeholder="Filter server tracks to include..." style="flex:1;min-width:220px;max-width:340px" />
+                <div style="display:flex;align-items:center;gap:12px">
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+                    <input id="newPlPublic" type="checkbox" checked /> Public (visible in Community)
+                  </label>
+                  <button id="createPlBtn" type="button" class="btn btn-accent">+ Create Playlist (<span id="newPlTrackCount">0</span>)</button>
+                </div>
+              </div>
+              <div id="newPlTrackPicker" style="max-height:200px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;padding:8px;border-radius:10px;background:rgba(0,0,0,0.2);border:1px solid rgba(255,255,255,0.06)"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2>All Playlists</h2>
+                  <div class="card-sub" id="playlistsSummary">0 playlists</div>
+                </div>
+                <div class="table-controls">
+                  <input id="plSearchInput" type="search" placeholder="Search name or owner..." />
+                  <button id="refreshPlaylistsBtn" type="button" class="btn btn-ghost">Refresh</button>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Playlist</th>
+                      <th>Owner</th>
+                      <th>Tracks</th>
+                      <th>Likes</th>
+                      <th>Visibility</th>
+                      <th class="right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="playlistsTbody">
+                    <tr><td colspan="6" class="empty">No playlists found.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -605,6 +689,11 @@
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/collab/{id}/tracks</td><td>Client / Admin</td><td>Add a track (attributed to addedBy user)</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/collab/{id}/tracks/{trackId}</td><td>Client / Admin</td><td>Remove a track from a collaborative playlist</td></tr>
                     <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/tracks/{id}</td><td>Admin</td><td>Delete stored audio file</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/tracks/bulk-delete</td><td>Admin</td><td>Bulk delete multiple tracks (optional skipPinned)</td></tr>
+                    <tr><td><span class="method get">GET</span></td><td class="mono">/api/admin/playlists</td><td>Admin</td><td>List all playlists across all users (including private)</td></tr>
+                    <tr><td><span class="method post">POST</span></td><td class="mono">/api/admin/playlists</td><td>Admin</td><td>Create official Mazzi playlist under admin account</td></tr>
+                    <tr><td><span class="method put">PATCH</span></td><td class="mono">/api/admin/playlists/{ownerId}/{playlistId}</td><td>Admin</td><td>Toggle visibility or edit playlist metadata</td></tr>
+                    <tr><td><span class="method del">DELETE</span></td><td class="mono">/api/admin/playlists/{ownerId}/{playlistId}</td><td>Admin</td><td>Delete any user or official playlist</td></tr>
                     <tr><td><span class="method post">POST</span></td><td class="mono">/api/cache/cleanup</td><td>Admin</td><td>Trigger LRU/TTL cleanup for unpinned tracks</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/metrics</td><td>Admin</td><td>Live CPU, RAM, disk, throughput &amp; sparklines</td></tr>
                     <tr><td><span class="method get">GET</span></td><td class="mono">/api/backup</td><td>Admin</td><td>Download library &amp; index JSON backup</td></tr>
