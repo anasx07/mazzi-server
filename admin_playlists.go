@@ -194,6 +194,65 @@ func (s *Server) handleAdminCreatePlaylist(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Build metadata lookup from taste_events (newest first) + library_kv as fallback
+	// so newly created official playlists include real CoverURL and DurationMs.
+	type trackMetaHint struct {
+		coverURL   string
+		durationMs uint64
+	}
+	metaHints := make(map[string]trackMetaHint)
+	if rows, err := s.store.db.Query(
+		`SELECT track_id, cover_url, duration_ms FROM taste_events WHERE cover_url != '' OR duration_ms > 0 ORDER BY created_at DESC`,
+	); err == nil {
+		for rows.Next() {
+			var tid, cov string
+			var dur uint64
+			if err := rows.Scan(&tid, &cov, &dur); err != nil {
+				continue
+			}
+			cur := metaHints[tid]
+			if cur.coverURL == "" && strings.TrimSpace(cov) != "" {
+				cur.coverURL = strings.TrimSpace(cov)
+			}
+			if cur.durationMs == 0 && dur > 0 {
+				cur.durationMs = dur
+			}
+			metaHints[tid] = cur
+		}
+		rows.Close()
+	}
+	if rows, err := s.store.db.Query(`SELECT value_json FROM library_kv`); err == nil {
+		for rows.Next() {
+			var rawJSON string
+			if err := rows.Scan(&rawJSON); err != nil {
+				continue
+			}
+			var l LibraryState
+			if json.Unmarshal([]byte(rawJSON), &l) != nil {
+				continue
+			}
+			apply := func(t TrackMetadata) {
+				cur := metaHints[t.ID]
+				if cur.coverURL == "" && t.CoverURL != nil && strings.TrimSpace(*t.CoverURL) != "" {
+					cur.coverURL = strings.TrimSpace(*t.CoverURL)
+				}
+				if cur.durationMs == 0 && t.DurationMs > 0 {
+					cur.durationMs = t.DurationMs
+				}
+				metaHints[t.ID] = cur
+			}
+			for _, t := range l.SavedTracks {
+				apply(t)
+			}
+			for _, p := range l.Playlists {
+				for _, t := range p.Tracks {
+					apply(t)
+				}
+			}
+		}
+		rows.Close()
+	}
+
 	tracks := make([]TrackMetadata, 0, len(body.TrackIDs))
 	seen := make(map[string]bool)
 	now := uint64(time.Now().UnixMilli())
@@ -207,12 +266,20 @@ func (s *Server) handleAdminCreatePlaylist(w http.ResponseWriter, r *http.Reques
 		if !ok {
 			continue
 		}
+		hint := metaHints[stored.ID]
+		var tc *string
+		if hint.coverURL != "" {
+			c := hint.coverURL
+			tc = &c
+		}
 		tracks = append(tracks, TrackMetadata{
-			ID:      stored.ID,
-			Title:   stored.Title,
-			Artist:  stored.Artist,
-			Album:   stored.Album,
-			AddedAt: now,
+			ID:         stored.ID,
+			Title:      stored.Title,
+			Artist:     stored.Artist,
+			Album:      stored.Album,
+			CoverURL:   tc,
+			DurationMs: hint.durationMs,
+			AddedAt:    now,
 		})
 	}
 
@@ -222,6 +289,9 @@ func (s *Server) handleAdminCreatePlaylist(w http.ResponseWriter, r *http.Reques
 	}
 	var coverPtr *string
 	if c := strings.TrimSpace(body.CoverURL); c != "" {
+		coverPtr = &c
+	} else if len(tracks) > 0 && tracks[0].CoverURL != nil && *tracks[0].CoverURL != "" {
+		c := *tracks[0].CoverURL
 		coverPtr = &c
 	}
 
