@@ -432,6 +432,10 @@ func (m *AuthManager) Me() (username, apiKey string) {
 }
 
 func extractToken(r *http.Request) string {
+	return extractTokenWithQuery(r, false)
+}
+
+func extractTokenWithQuery(r *http.Request, allowQueryToken bool) string {
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		if t := strings.TrimSpace(auth[7:]); t != "" {
 			return t
@@ -440,8 +444,10 @@ func extractToken(r *http.Request) string {
 	if t := strings.TrimSpace(r.Header.Get("X-API-Key")); t != "" {
 		return t
 	}
-	if t := strings.TrimSpace(r.URL.Query().Get("token")); t != "" {
-		return t
+	if allowQueryToken {
+		if t := strings.TrimSpace(r.URL.Query().Get("token")); t != "" {
+			return t
+		}
 	}
 	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
 		return c.Value
@@ -460,8 +466,16 @@ func (m *AuthManager) ValidateRequestClient(r *http.Request) (bool, string) {
 
 // AuthorizeRequest validates the token, checks enabled/expiry, and upserts/enforces the persistent device ID.
 func (m *AuthManager) AuthorizeRequest(r *http.Request) AuthOutcome {
+	return m.authorizeWithToken(r, extractToken(r))
+}
+
+// AuthorizeStreamLegacyQueryToken validates legacy ?token= query strings strictly for /api/stream/{id}.
+func (m *AuthManager) AuthorizeStreamLegacyQueryToken(r *http.Request) AuthOutcome {
+	return m.authorizeWithToken(r, extractTokenWithQuery(r, true))
+}
+
+func (m *AuthManager) authorizeWithToken(r *http.Request, tok string) AuthOutcome {
 	dev := extractDeviceInfo(r)
-	tok := extractToken(r)
 	if tok == "" {
 		return AuthOutcome{OK: false, Status: http.StatusUnauthorized, Reason: "unauthorized: please sign in", Device: dev}
 	}

@@ -99,6 +99,34 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireStreamAuth accepts short-lived ?st= signed stream tickets, standard auth headers/cookies,
+// and (temporarily, for older desktop clients) legacy ?token= strictly on /api/stream/{id}.
+func (s *Server) requireStreamAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		trackID := r.PathValue("id")
+		var res AuthOutcome
+		if ticketRes, handled := s.auth.AuthorizeStreamTicket(r, trackID); handled {
+			res = ticketRes
+		} else {
+			res = s.auth.AuthorizeStreamLegacyQueryToken(r)
+		}
+		if !res.OK {
+			status := res.Status
+			if status == 0 {
+				status = http.StatusUnauthorized
+			}
+			msg := res.Reason
+			if msg == "" {
+				msg = "unauthorized: please sign in"
+			}
+			writeError(w, status, msg)
+			return
+		}
+		ctx := context.WithValue(r.Context(), authCtxKey{}, res)
+		next(w, r.WithContext(ctx))
+	}
+}
+
 // requireAdmin allows only an authenticated admin session cookie or the Master Admin API Key.
 // Scoped per-device client tokens (mz_...) are rejected with 403 Forbidden.
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
