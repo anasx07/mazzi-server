@@ -164,6 +164,11 @@ func main() {
 
 	// Admin-only management, downloads, logs, metrics, backup & updater endpoints.
 	mux.HandleFunc("DELETE /api/tracks/{id}", srv.requireAdmin(srv.handleDeleteTrack))
+	mux.HandleFunc("POST /api/tracks/bulk-delete", srv.requireAdmin(srv.handleBulkDeleteTracks))
+	mux.HandleFunc("GET /api/admin/playlists", srv.requireAdmin(srv.handleAdminListPlaylists))
+	mux.HandleFunc("POST /api/admin/playlists", srv.requireAdmin(srv.handleAdminCreatePlaylist))
+	mux.HandleFunc("PATCH /api/admin/playlists/{ownerId}/{playlistId}", srv.requireAdmin(srv.handleAdminUpdatePlaylist))
+	mux.HandleFunc("DELETE /api/admin/playlists/{ownerId}/{playlistId}", srv.requireAdmin(srv.handleAdminDeletePlaylist))
 	mux.HandleFunc("POST /api/download", srv.requireAdmin(srv.handleEnqueueDownload))
 	mux.HandleFunc("GET /api/downloads", srv.requireAdmin(srv.handleListDownloads))
 	mux.HandleFunc("POST /api/cache/cleanup", srv.requireAdmin(srv.handleCacheCleanup))
