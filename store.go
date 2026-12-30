@@ -558,21 +558,32 @@ func (s *Store) CleanupTempFiles() (int, int64) {
 	return removed, freed
 }
 
+func isTrackPinned(id string, t StoredTrack, pinned map[string]struct{}) bool {
+	if _, ok := pinned[id]; ok {
+		return true
+	}
+	if _, ok := pinned[sanitizeID(t.ID)]; ok {
+		return true
+	}
+	for _, alias := range t.Aliases {
+		if a := sanitizeID(alias); a != "" {
+			if _, ok := pinned[a]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // CleanupCache evicts unpinned tracks exceeding maxAgeDays (TTL) and/or maxCacheGB (LRU),
 // and also removes unindexed orphan files in tracksDir (skipping recent .tmp uploads).
 func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
+	// Gather pinned IDs across admin, all Friends & Family libraries, and collab playlists
+	// before taking the exclusive write lock.
+	pinned := s.PinnedIDs()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	pinned := make(map[string]struct{})
-	for _, t := range s.library.SavedTracks {
-		pinned[sanitizeID(t.ID)] = struct{}{}
-	}
-	for _, pl := range s.library.Playlists {
-		for _, t := range pl.Tracks {
-			pinned[sanitizeID(t.ID)] = struct{}{}
-		}
-	}
 
 	var totalBytes int64
 	for _, t := range s.index {
@@ -590,7 +601,7 @@ func (s *Store) CleanupCache(maxCacheGB int64, maxAgeDays int) CleanupResult {
 	}
 	candidates := make([]candidate, 0, len(s.index))
 	for id, t := range s.index {
-		if _, isPinned := pinned[id]; isPinned {
+		if isTrackPinned(id, t, pinned) {
 			continue
 		}
 		lastAt := t.LastPlayedAt
@@ -685,25 +696,30 @@ func (s *Store) TracksDir() string {
 }
 
 func (s *Store) PinnedIDs() map[string]struct{} {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	pinned := make(map[string]struct{})
+	addID := func(raw string) {
+		if id := sanitizeID(raw); id != "" {
+			pinned[id] = struct{}{}
+		}
+	}
 	addLib := func(lib LibraryState) {
 		for _, t := range lib.SavedTracks {
-			pinned[sanitizeID(t.ID)] = struct{}{}
+			addID(t.ID)
 		}
 		for _, pl := range lib.Playlists {
 			for _, t := range pl.Tracks {
-				pinned[sanitizeID(t.ID)] = struct{}{}
+				addID(t.ID)
 			}
 		}
 	}
+
+	s.mu.RLock()
 	addLib(s.library)
+	s.mu.RUnlock()
 
 	// Protect every client's liked songs & playlists from LRU/TTL eviction.
 	rows, err := s.db.Query(`SELECT value_json FROM library_kv WHERE key != 'default'`)
 	if err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var raw string
 			if err := rows.Scan(&raw); err != nil {
@@ -714,7 +730,21 @@ func (s *Store) PinnedIDs() map[string]struct{} {
 				addLib(lib)
 			}
 		}
+		rows.Close()
 	}
+
+	// Protect all collaborative playlist tracks.
+	cRows, err := s.db.Query(`SELECT track_id FROM collab_tracks`)
+	if err == nil {
+		for cRows.Next() {
+			var tid string
+			if err := cRows.Scan(&tid); err == nil {
+				addID(tid)
+			}
+		}
+		cRows.Close()
+	}
+
 	return pinned
 }
 
