@@ -494,10 +494,6 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 			contentType = "application/octet-stream"
 		}
 	}
-	s.store.TouchTrack(id)
-	s.metrics.StreamStart()
-	defer s.metrics.StreamEnd()
-
 	authRes := authFromContext(r)
 	clientID := authRes.ClientID
 	if clientID != "" {
@@ -509,6 +505,10 @@ func (s *Server) handleStreamTrack(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	s.store.TouchTrack(id)
+	s.metrics.StreamStart()
+	defer s.metrics.StreamEnd()
 	if s.live != nil {
 		s.live.Record(clientID, authRes.Device, track.ID, track.Title, track.Artist)
 	}
