@@ -90,6 +90,8 @@ func main() {
 
 	// Background warm-up & 6h refresh for unified Morocco Top 15 chart.
 	srv.StartMoroccoChartWarmer()
+	// Background warm-up & 6h refresh for New Releases in Morocco (seed artists + charts + playlists).
+	srv.StartMoroccoReleasesWarmer()
 	// Background 6h release radar for followed artists.
 	srv.StartArtistReleaseRadar()
 
@@ -133,6 +135,7 @@ func main() {
 	mux.HandleFunc("GET /api/taste/for-you", srv.requireAuth(srv.handleTasteForYou))
 	mux.HandleFunc("GET /api/radio", srv.requireAuth(srv.handleRadio))
 	mux.HandleFunc("GET /api/charts/morocco", srv.requireAuth(srv.handleMoroccoChart))
+	mux.HandleFunc("GET /api/charts/morocco/releases", srv.requireAuth(srv.handleMoroccoReleases))
 	mux.HandleFunc("GET /api/me/stats", srv.requireAuth(srv.handleMyStats))
 	mux.HandleFunc("GET /api/me/notifications", srv.requireAuth(srv.handleGetNotifications))
 	mux.HandleFunc("POST /api/me/notifications/read", srv.requireAuth(srv.handleMarkNotificationsRead))
@@ -181,6 +184,11 @@ func main() {
 	mux.HandleFunc("DELETE /api/clients/{id}", srv.requireAdmin(srv.handleDeleteClient))
 	mux.HandleFunc("GET /api/logs", srv.requireAdmin(srv.handleGetLogs))
 	mux.HandleFunc("DELETE /api/logs", srv.requireAdmin(srv.handleClearLogs))
+	mux.HandleFunc("GET /api/admin/morocco/artists", srv.requireAdmin(srv.handleAdminGetMoroccoArtists))
+	mux.HandleFunc("POST /api/admin/morocco/artists", srv.requireAdmin(srv.handleAdminAddMoroccoArtist))
+	mux.HandleFunc("DELETE /api/admin/morocco/artists/{id}", srv.requireAdmin(srv.handleAdminDeleteMoroccoArtist))
+	mux.HandleFunc("POST /api/admin/morocco/releases/refresh", srv.requireAdmin(srv.handleAdminRefreshMoroccoReleases))
+	mux.HandleFunc("GET /api/admin/deezer/artists", srv.requireAdmin(srv.handleAdminSearchDeezerArtists))
 
 	// Embedded Web UI served from the same binary & port.
 	webFS, err := fs.Sub(embeddedWeb, "web")
