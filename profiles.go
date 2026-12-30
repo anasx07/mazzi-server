@@ -439,7 +439,7 @@ func (s *Server) handleGetUserProfile(w http.ResponseWriter, r *http.Request) {
 					CoverURL:    cover,
 					SourceType:  pl.SourceType,
 					TrackCount:  len(pl.Tracks),
-					Tracks:      pl.Tracks,
+					Tracks:      sanitizePublicTracks(pl.Tracks),
 					ImportedAt:  pl.ImportedAt,
 				})
 			}
