@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const serverVersion = "0.10.6"
+const serverVersion = "0.10.7"
 
 type authCtxKey struct{}
 
