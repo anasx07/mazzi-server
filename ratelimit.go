@@ -26,22 +26,39 @@ var loginLimiter = &LoginRateLimiter{
 	buckets: make(map[string]*loginBucket),
 }
 
+func isTrustedProxyIP(host string) bool {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
 func clientIPFromRequest(r *http.Request) string {
-	// Behind Caddy reverse proxy, prefer the first IP in X-Forwarded-For or X-Real-IP.
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first := strings.TrimSpace(strings.Split(xff, ",")[0])
-		if first != "" {
-			return first
+	remoteHost := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		remoteHost = host
+	}
+	// Only trust forwarding headers when the direct peer is a local/private reverse proxy (e.g. Caddy on loopback).
+	if isTrustedProxyIP(remoteHost) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			// Reverse proxies append the connecting client IP at the end of X-Forwarded-For;
+			// taking the rightmost valid IP prevents clients from spoofing via a prepended header.
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if ip := net.ParseIP(candidate); ip != nil {
+					return ip.String()
+				}
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
+			}
 		}
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return remoteHost
 }
 
 func (l *LoginRateLimiter) pruneLocked(now time.Time) {
