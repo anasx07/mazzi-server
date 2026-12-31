@@ -8,7 +8,25 @@ import (
 const liveSessionTTL = 90 * time.Second
 const concurrentIPWindow = 45 * time.Second
 
-// LiveSession represents a recent active streaming/listening session in memory.
+// PublicLiveTrack is the sanitized live-listening payload safe to expose to Mutual Friends.
+// It intentionally omits IP address, device ID, device name, OS, and client ID.
+type PublicLiveTrack struct {
+	TrackID   string `json:"trackId"`
+	Title     string `json:"title"`
+	Artist    string `json:"artist"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+func (s LiveSession) toPublic() PublicLiveTrack {
+	return PublicLiveTrack{
+		TrackID:   s.TrackID,
+		Title:     s.Title,
+		Artist:    s.Artist,
+		UpdatedAt: s.UpdatedAt,
+	}
+}
+
+// LiveSession represents a recent active streaming/listening session in memory (admin-only).
 type LiveSession struct {
 	ClientID   string `json:"clientId"`
 	DeviceID   string `json:"deviceId"`
