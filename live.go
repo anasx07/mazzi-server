@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,6 +83,58 @@ func (lt *LiveTracker) Record(clientID string, dev DeviceInfo, trackID, title, a
 		UpdatedAt:  now.UnixMilli(),
 	}
 	lt.mu.Unlock()
+}
+
+func (lt *LiveTracker) Clear(clientID, deviceID string) {
+	if clientID == "" {
+		clientID = "admin"
+	}
+	key := clientID + "|" + deviceID
+	lt.mu.Lock()
+	delete(lt.sessions, key)
+	lt.mu.Unlock()
+}
+
+type presenceUpdateRequest struct {
+	State   string `json:"state"` // "playing" | "paused" | "stopped"
+	TrackID string `json:"trackId"`
+	Title   string `json:"title"`
+	Artist  string `json:"artist"`
+}
+
+func (s *Server) handleUpdatePresence(w http.ResponseWriter, r *http.Request) {
+	if s.live == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var req presenceUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	authRes := authFromContext(r)
+	state := strings.ToLower(strings.TrimSpace(req.State))
+	switch state {
+	case "paused", "stopped", "idle":
+		s.live.Clear(authRes.ClientID, authRes.Device.ID)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case "playing", "":
+		title := clampStr(req.Title, 180)
+		if title == "" {
+			s.live.Clear(authRes.ClientID, authRes.Device.ID)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		trackID := clampStr(req.TrackID, 120)
+		artist := clampStr(req.Artist, 180)
+		s.live.Record(authRes.ClientID, authRes.Device, trackID, title, artist)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	default:
+		writeError(w, http.StatusBadRequest, "invalid presence state")
+	}
 }
 
 func (lt *LiveTracker) ListAll() []LiveSession {
