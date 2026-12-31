@@ -99,8 +99,8 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// requireStreamAuth accepts short-lived ?st= signed stream tickets, standard auth headers/cookies,
-// and (temporarily, for older desktop clients) legacy ?token= strictly on /api/stream/{id}.
+// requireStreamAuth accepts short-lived ?st= signed stream tickets or standard auth headers/cookies.
+// Legacy ?token= query-string API keys are no longer accepted on any route.
 func (s *Server) requireStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		trackID := r.PathValue("id")
@@ -108,7 +108,7 @@ func (s *Server) requireStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 		if ticketRes, handled := s.auth.AuthorizeStreamTicket(r, trackID); handled {
 			res = ticketRes
 		} else {
-			res = s.auth.AuthorizeStreamLegacyQueryToken(r)
+			res = s.auth.AuthorizeRequest(r)
 		}
 		if !res.OK {
 			status := res.Status
