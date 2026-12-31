@@ -145,6 +145,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/artists/{id}/follow", srv.requireAuth(srv.handleUnfollowArtist))
 	mux.HandleFunc("GET /api/me/profile", srv.requireAuth(srv.handleGetMyProfile))
 	mux.HandleFunc("PUT /api/me/profile", srv.requireAuth(srv.handleUpdateMyProfile))
+	mux.HandleFunc("POST /api/me/presence", srv.requireAuth(srv.handleUpdatePresence))
 	mux.HandleFunc("POST /api/me/avatar", srv.requireAuth(srv.handleUploadAvatar))
 	mux.HandleFunc("GET /api/avatars/{id}", srv.handleGetAvatar)
 	mux.HandleFunc("GET /api/users", srv.requireAuth(srv.handleListUsers))
