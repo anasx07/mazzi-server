@@ -30,7 +30,7 @@ type UserProfileSummary struct {
 	TracksUploaded       int          `json:"tracksUploaded"`
 	HelpedPlays          int          `json:"helpedPlays"`
 	PublicPlaylistsCount int          `json:"publicPlaylistsCount"`
-	LiveNow              *LiveSession `json:"liveNow,omitempty"`
+	LiveNow              *PublicLiveTrack `json:"liveNow,omitempty"`
 }
 
 type MiniProfileRef struct {
@@ -194,12 +194,18 @@ func (s *Server) buildUserSummary(targetID, viewerID string) (UserProfileSummary
 		}
 	}
 
-	var liveNow *LiveSession
+	var liveNow *PublicLiveTrack
 	if p.shareStatus && (targetID == viewerID || mutual) && s.live != nil {
 		sessions, _ := s.live.ForClient(targetID)
 		if len(sessions) > 0 {
-			cp := sessions[0]
-			liveNow = &cp
+			latest := sessions[0]
+			for _, sess := range sessions[1:] {
+				if sess.UpdatedAt > latest.UpdatedAt {
+					latest = sess
+				}
+			}
+			pub := latest.toPublic()
+			liveNow = &pub
 		}
 	}
 
