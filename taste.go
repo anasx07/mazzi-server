@@ -49,6 +49,7 @@ type ForYouResponse struct {
 	SeedArtists []SeedArtistInfo `json:"seedArtists"`
 	Tracks      []TasteTrack     `json:"tracks"`
 	FriendPicks int              `json:"friendPicks,omitempty"`
+	Vibe        string           `json:"vibe,omitempty"`
 	GeneratedAt int64            `json:"generatedAt"`
 }
 
@@ -93,10 +94,58 @@ func (e *TasteEngine) setCached(key string, data any, ttl time.Duration) {
 }
 
 func (e *TasteEngine) invalidateForYou(clientID string) {
+	prefix := clientID + ":"
 	e.mu.Lock()
 	delete(e.forYou, clientID)
+	for k := range e.forYou {
+		if strings.HasPrefix(k, prefix) {
+			delete(e.forYou, k)
+		}
+	}
 	delete(e.cache, "collab:"+clientID)
 	e.mu.Unlock()
+}
+
+// dayPartForHour maps an hour (0..23) to a vibe bucket.
+func dayPartForHour(hour int) string {
+	h := ((hour % 24) + 24) % 24
+	switch {
+	case h >= 5 && h < 12:
+		return "morning"
+	case h >= 12 && h < 18:
+		return "afternoon"
+	case h >= 18 && h < 23:
+		return "evening"
+	default:
+		return "late_night"
+	}
+}
+
+// requestDayPart resolves the listener's current day-part using optional ?hour=
+// or X-Local-Hour header (0..23), falling back to the server's clock.
+func requestDayPart(r *http.Request) string {
+	raw := strings.TrimSpace(r.URL.Query().Get("hour"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.Header.Get("X-Local-Hour"))
+	}
+	if raw != "" {
+		if h, err := strconv.Atoi(raw); err == nil && h >= 0 && h <= 23 {
+			return dayPartForHour(h)
+		}
+	}
+	return dayPartForHour(time.Now().Hour())
+}
+
+// dayPartBias returns a gentle multiplicative boost when an event occurred in
+// the same time-of-day vibe bucket as the listener's current session.
+func dayPartBias(eventMs int64, currentPart string) float64 {
+	if currentPart == "" || eventMs <= 0 {
+		return 1.0
+	}
+	if dayPartForHour(time.UnixMilli(eventMs).Hour()) == currentPart {
+		return 1.35
+	}
+	return 1.0
 }
 
 func (e *TasteEngine) getJSON(rawURL string) (map[string]any, error) {
@@ -862,9 +911,11 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clientID := s.requestClientID(r)
+	currentPart := requestDayPart(r)
+	cacheKey := clientID + ":" + currentPart
 
 	s.taste.mu.RLock()
-	cached, ok := s.taste.forYou[clientID]
+	cached, ok := s.taste.forYou[cacheKey]
 	s.taste.mu.RUnlock()
 	if ok && time.Now().Before(cached.expiresAt) {
 		if resp, ok := cached.data.(ForYouResponse); ok {
@@ -911,6 +962,9 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		ageDays := math.Max(0, ageHours/24.0)
 		decay := math.Exp(-ageDays / 21.0)
 		baseW := eventWeight(ev) * decay
+		if baseW > 0 {
+			baseW *= dayPartBias(createdAt, currentPart)
+		}
 		for idx, aName := range splitArtists(artist) {
 			key := strings.ToLower(aName)
 			agg, exists := artistScores[key]
@@ -1065,11 +1119,12 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		SeedArtists: seedInfo,
 		Tracks:      result,
 		FriendPicks: friendPicksCount,
+		Vibe:        currentPart,
 		GeneratedAt: time.Now().UnixMilli(),
 	}
 	if len(result) > 0 {
 		s.taste.mu.Lock()
-		s.taste.forYou[clientID] = cacheItem{
+		s.taste.forYou[cacheKey] = cacheItem{
 			data:      resp,
 			expiresAt: time.Now().Add(2 * time.Hour),
 		}
@@ -1146,29 +1201,33 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load recent plays (2h cooldown), skips, likes, playlist adds, and completions
-	// in a single query so Radio stays fresh and reflects this listener's taste.
+	// Load recent plays (2h cooldown), skips, likes, playlist adds, completions,
+	// and time-of-day vibe matches in a single query so Radio/Autoplay stays fresh.
 	clientID := s.requestClientID(r)
+	currentPart := requestDayPart(r)
 	skipCounts := make(map[string]int)
 	playedLast2h := make(map[string]bool)
 	likeState := make(map[string]bool) // newest like/unlike wins
 	playlistAdded := make(map[string]bool)
 	completed := make(map[string]bool)
+	sameVibeTracks := make(map[string]bool)
+	sameVibeArtists := make(map[string]bool)
 	if s.taste.db != nil {
 		nowMs := time.Now().UnixMilli()
 		cutoff2h := nowMs - int64(2*time.Hour/time.Millisecond)
 		if rows, err := s.taste.db.Query(`
-			SELECT track_id, event_type, created_at
+			SELECT track_id, artist, event_type, created_at
 			FROM taste_events
 			WHERE client_id = ? AND (event_type IN ('skip', 'like', 'unlike', 'playlist_add', 'complete') OR created_at >= ?)
 			ORDER BY created_at DESC
 			LIMIT 300`, clientID, cutoff2h); err == nil {
 			for rows.Next() {
-				var tid, ev string
+				var tid, artist, ev string
 				var createdAt int64
-				if err := rows.Scan(&tid, &ev, &createdAt); err != nil {
+				if err := rows.Scan(&tid, &artist, &ev, &createdAt); err != nil {
 					continue
 				}
+				isSameVibe := dayPartForHour(time.UnixMilli(createdAt).Hour()) == currentPart
 				switch ev {
 				case "skip":
 					skipCounts[tid]++
@@ -1176,18 +1235,39 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 					if _, set := likeState[tid]; !set {
 						likeState[tid] = true
 					}
+					if isSameVibe {
+						sameVibeTracks[tid] = true
+						if a := strings.ToLower(primaryArtistName(artist)); a != "" {
+							sameVibeArtists[a] = true
+						}
+					}
 				case "unlike":
 					if _, set := likeState[tid]; !set {
 						likeState[tid] = false
 					}
 				case "playlist_add":
 					playlistAdded[tid] = true
+					if isSameVibe {
+						sameVibeTracks[tid] = true
+					}
 				case "complete":
 					completed[tid] = true
+					if isSameVibe {
+						sameVibeTracks[tid] = true
+						if a := strings.ToLower(primaryArtistName(artist)); a != "" {
+							sameVibeArtists[a] = true
+						}
+					}
 					if createdAt >= cutoff2h {
 						playedLast2h[tid] = true
 					}
 				case "play":
+					if isSameVibe {
+						sameVibeTracks[tid] = true
+						if a := strings.ToLower(primaryArtistName(artist)); a != "" {
+							sameVibeArtists[a] = true
+						}
+					}
 					if createdAt >= cutoff2h {
 						playedLast2h[tid] = true
 					}
@@ -1231,6 +1311,9 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		}
 		if fs := collab.trackScores[t.ID]; fs > 0 {
 			w += 0.5 * fs // Subtle nudge from mutual friends on this station's vibe.
+		}
+		if sameVibeTracks[t.ID] || sameVibeArtists[strings.ToLower(primaryArtistName(t.Artist))] {
+			w += 0.35 // Gentle time-of-day vibe nudge (morning / afternoon / evening / late_night).
 		}
 		if s.store != nil {
 			if _, _, ok := s.store.GetTrack(t.ID); ok {
