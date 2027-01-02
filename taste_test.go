@@ -3,6 +3,7 @@ package main
 import (
 	"math/rand"
 	"testing"
+	"time"
 )
 
 func TestDiversifyTracks_PreventsConsecutiveSameArtistAndCapsPerArtist(t *testing.T) {
@@ -128,5 +129,62 @@ func TestWeightedShuffleTracks_FavorsHigherWeightsAndVariesOrder(t *testing.T) {
 	}
 	if len(orderings) < 10 {
 		t.Fatalf("expected varied sequences across seeds, got only %d unique orders", len(orderings))
+	}
+}
+
+func TestPositiveCosineSim(t *testing.T) {
+	a := map[string]float64{"elgrandetoto": 5, "stormy": 4, "bad": -2}
+	b := map[string]float64{"elgrandetoto": 4, "stormy": 3, "jazz": 1}
+	sim, overlap := positiveCosineSim(a, b)
+	if overlap != 2 {
+		t.Fatalf("expected overlap=2, got %d", overlap)
+	}
+	if sim < 0.95 || sim > 1.0 {
+		t.Fatalf("expected high similarity, got %f", sim)
+	}
+}
+
+func TestComputeCollaborativePicks_MutualFriendsAndCachePriority(t *testing.T) {
+	now := time.Now().UnixMilli()
+	events := []tasteEventRow{
+		// Target user ("me") likes ElGrandeToto & Stormy; already played t_seen; skipped t_skip twice.
+		{clientID: "me", trackID: "t_seen", title: "Seen Song", artist: "ElGrandeToto", eventType: "like", createdAt: now - 1000},
+		{clientID: "me", trackID: "t_me2", title: "Stormy Track", artist: "Stormy", eventType: "like", createdAt: now - 2000},
+		{clientID: "me", trackID: "t_skip", title: "Skip Track", artist: "ElGrandeToto", eventType: "skip", createdAt: now - 3000},
+		{clientID: "me", trackID: "t_skip", title: "Skip Track", artist: "ElGrandeToto", eventType: "skip", createdAt: now - 4000},
+
+		// Mutual friend ("friend1") shares ElGrandeToto & Stormy, likes t_cached (cached on VPS) & t_uncached, and completes t_seen.
+		{clientID: "friend1", trackID: "t_seen", title: "Seen Song", artist: "ElGrandeToto", eventType: "complete", createdAt: now - 1000},
+		{clientID: "friend1", trackID: "t_me2", title: "Stormy Track", artist: "Stormy", eventType: "like", createdAt: now - 2000},
+		{clientID: "friend1", trackID: "t_uncached", title: "Uncached Gem", artist: "Mons", eventType: "like", createdAt: now - 5000},
+		{clientID: "friend1", trackID: "t_cached", title: "Cached Gem", artist: "Inkonnu", eventType: "like", createdAt: now - 6000},
+		{clientID: "friend1", trackID: "t_skip", title: "Skip Track", artist: "ElGrandeToto", eventType: "like", createdAt: now - 7000},
+
+		// Unrelated user ("stranger") has zero overlap — should NOT leak into recommendations.
+		{clientID: "stranger", trackID: "t_jazz", title: "Jazz Solo", artist: "Miles Davis", eventType: "like", createdAt: now - 1000},
+		{clientID: "stranger", trackID: "t_jazz2", title: "Blue Note", artist: "Coltrane", eventType: "complete", createdAt: now - 2000},
+	}
+
+	res := computeCollaborativePicks(events, "me", now, func(tid string) bool {
+		return tid == "t_cached"
+	}, 5)
+
+	if len(res.picks) != 2 {
+		t.Fatalf("expected 2 picks (t_cached, t_uncached), got %d: %+v", len(res.picks), res.picks)
+	}
+	if res.picks[0].ID != "t_cached" {
+		t.Fatalf("expected VPS-cached track first for 0ms playback, got %q", res.picks[0].ID)
+	}
+	if res.picks[1].ID != "t_uncached" {
+		t.Fatalf("expected t_uncached second, got %q", res.picks[1].ID)
+	}
+	for _, p := range res.picks {
+		if p.ID == "t_seen" || p.ID == "t_skip" || p.ID == "t_jazz" || p.ID == "t_jazz2" {
+			t.Fatalf("unexpected track %q in collaborative picks", p.ID)
+		}
+	}
+	// Radio affinity map should still score friend-endorsed t_seen for subtle radio boosting.
+	if res.trackScores["t_seen"] <= 0 {
+		t.Fatalf("expected trackScores to include friend-endorsed t_seen for radio boost")
 	}
 }

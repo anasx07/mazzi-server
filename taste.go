@@ -47,6 +47,7 @@ type SeedArtistInfo struct {
 type ForYouResponse struct {
 	SeedArtists []SeedArtistInfo `json:"seedArtists"`
 	Tracks      []TasteTrack     `json:"tracks"`
+	FriendPicks int              `json:"friendPicks,omitempty"`
 	GeneratedAt int64            `json:"generatedAt"`
 }
 
@@ -93,6 +94,7 @@ func (e *TasteEngine) setCached(key string, data any, ttl time.Duration) {
 func (e *TasteEngine) invalidateForYou(clientID string) {
 	e.mu.Lock()
 	delete(e.forYou, clientID)
+	delete(e.cache, "collab:"+clientID)
 	e.mu.Unlock()
 }
 
@@ -478,6 +480,305 @@ func diversifyTracks(candidates []TasteTrack, limit int, opts diversityOptions) 
 	return out
 }
 
+type tasteEventRow struct {
+	clientID   string
+	trackID    string
+	title      string
+	artist     string
+	artistID   string
+	album      string
+	coverURL   string
+	durationMs int64
+	eventType  string
+	createdAt  int64
+}
+
+type collaborativeResult struct {
+	picks       []TasteTrack
+	trackScores map[string]float64 // normalized [0, 1] friend affinity per track ID
+}
+
+// positiveCosineSim computes cosine similarity strictly over positive artist affinities,
+// returning both the similarity score [0, 1] and the count of overlapping artists.
+func positiveCosineSim(a, b map[string]float64) (float64, int) {
+	if len(a) == 0 || len(b) == 0 {
+		return 0, 0
+	}
+	var dot, normA, normB float64
+	overlap := 0
+	for k, va := range a {
+		if va <= 0 {
+			continue
+		}
+		normA += va * va
+		if vb, ok := b[k]; ok && vb > 0 {
+			dot += va * vb
+			overlap++
+		}
+	}
+	if overlap == 0 || normA == 0 {
+		return 0, 0
+	}
+	for _, vb := range b {
+		if vb > 0 {
+			normB += vb * vb
+		}
+	}
+	if normB == 0 {
+		return 0, 0
+	}
+	return dot / (math.Sqrt(normA) * math.Sqrt(normB)), overlap
+}
+
+// computeCollaborativePicks finds mutual friends (cosine artist overlap >= 0.15 with >= 2 shared artists)
+// and ranks tracks those friends liked, added to playlists, or completed.
+// Returned picks exclude tracks targetClientID has already played/liked or skipped >= 2 times.
+// No friend identities are ever exposed in the returned tracks.
+func computeCollaborativePicks(events []tasteEventRow, targetClientID string, nowMs int64, isCached func(string) bool, limit int) collaborativeResult {
+	res := collaborativeResult{
+		picks:       []TasteTrack{},
+		trackScores: make(map[string]float64),
+	}
+	if len(events) == 0 || targetClientID == "" {
+		return res
+	}
+
+	// Copy & sort newest-first so like/unlike resolution is deterministic regardless of input order.
+	sorted := make([]tasteEventRow, len(events))
+	copy(sorted, events)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].createdAt > sorted[j].createdAt
+	})
+
+	artistVecs := make(map[string]map[string]float64)
+	trackMeta := make(map[string]TasteTrack)
+	targetSeen := make(map[string]bool)
+	targetSkips := make(map[string]int)
+
+	type friendEndorse struct {
+		likeSet   bool
+		liked     bool
+		score     float64
+		latestMs  int64
+	}
+	friendTracks := make(map[string]map[string]*friendEndorse)
+
+	for _, ev := range sorted {
+		if ev.trackID == "" || ev.artist == "" {
+			continue
+		}
+		if _, ok := artistVecs[ev.clientID]; !ok {
+			artistVecs[ev.clientID] = make(map[string]float64)
+		}
+		ageDays := math.Max(0, float64(nowMs-ev.createdAt)/(1000*60*60*24))
+		decay := math.Exp(-ageDays / 21.0)
+		aKey := strings.ToLower(primaryArtistName(ev.artist))
+		if aKey != "" {
+			artistVecs[ev.clientID][aKey] += eventWeight(ev.eventType) * decay
+		}
+
+		// Track best available metadata for each track ID.
+		meta, hasMeta := trackMeta[ev.trackID]
+		if !hasMeta || (meta.CoverURL == "" && ev.coverURL != "") || (meta.DurationMs == 0 && ev.durationMs > 0) {
+			if ev.title != "" {
+				trackMeta[ev.trackID] = TasteTrack{
+					ID:         ev.trackID,
+					Title:      ev.title,
+					Artist:     ev.artist,
+					ArtistID:   ev.artistID,
+					Album:      ev.album,
+					CoverURL:   ev.coverURL,
+					DurationMs: ev.durationMs,
+				}
+			}
+		}
+
+		if ev.clientID == targetClientID {
+			switch ev.eventType {
+			case "play", "complete", "like", "playlist_add":
+				targetSeen[ev.trackID] = true
+			case "skip":
+				targetSkips[ev.trackID]++
+			}
+			continue
+		}
+
+		ftMap, ok := friendTracks[ev.clientID]
+		if !ok {
+			ftMap = make(map[string]*friendEndorse)
+			friendTracks[ev.clientID] = ftMap
+		}
+		fe, ok := ftMap[ev.trackID]
+		if !ok {
+			fe = &friendEndorse{}
+			ftMap[ev.trackID] = fe
+		}
+		if ev.createdAt > fe.latestMs {
+			fe.latestMs = ev.createdAt
+		}
+		switch ev.eventType {
+		case "like":
+			if !fe.likeSet {
+				fe.likeSet = true
+				fe.liked = true
+				fe.score += 3.5 * decay
+			}
+		case "unlike":
+			if !fe.likeSet {
+				fe.likeSet = true
+				fe.liked = false
+			}
+		case "playlist_add":
+			fe.score += 3.0 * decay
+		case "complete":
+			fe.score += 2.0 * decay
+		}
+	}
+
+	targetVec := artistVecs[targetClientID]
+	if len(targetVec) == 0 {
+		return res
+	}
+
+	type neighbor struct {
+		clientID string
+		sim      float64
+	}
+	neighbors := make([]neighbor, 0)
+	for otherID, otherVec := range artistVecs {
+		if otherID == targetClientID {
+			continue
+		}
+		sim, overlap := positiveCosineSim(targetVec, otherVec)
+		if overlap >= 2 && sim >= 0.15 {
+			neighbors = append(neighbors, neighbor{clientID: otherID, sim: sim})
+		}
+	}
+	if len(neighbors) == 0 {
+		return res
+	}
+	sort.Slice(neighbors, func(i, j int) bool {
+		return neighbors[i].sim > neighbors[j].sim
+	})
+	if len(neighbors) > 5 {
+		neighbors = neighbors[:5]
+	}
+
+	rawScores := make(map[string]float64)
+	maxRaw := 0.0
+	for _, nb := range neighbors {
+		ftMap := friendTracks[nb.clientID]
+		for tid, fe := range ftMap {
+			if fe.score <= 0 {
+				continue
+			}
+			// If friend explicitly unliked after liking, skip pure-like contribution.
+			if fe.likeSet && !fe.liked && fe.score < 2.0 {
+				continue
+			}
+			s := nb.sim * fe.score
+			rawScores[tid] += s
+			if rawScores[tid] > maxRaw {
+				maxRaw = rawScores[tid]
+			}
+		}
+	}
+	if len(rawScores) == 0 || maxRaw <= 0 {
+		return res
+	}
+
+	type scoredPick struct {
+		track TasteTrack
+		score float64
+	}
+	candidates := make([]scoredPick, 0, len(rawScores))
+	for tid, raw := range rawScores {
+		norm := raw / maxRaw
+		if norm > 1.0 {
+			norm = 1.0
+		}
+		res.trackScores[tid] = norm
+
+		if targetSeen[tid] || targetSkips[tid] >= 2 {
+			continue
+		}
+		meta, ok := trackMeta[tid]
+		if !ok || meta.Title == "" || meta.Artist == "" {
+			continue
+		}
+		pickScore := norm
+		if isCached != nil && isCached(tid) {
+			pickScore += 0.35 // Prefer already-cached VPS tracks for 0ms instant playback.
+		}
+		candidates = append(candidates, scoredPick{track: meta, score: pickScore})
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		return candidates[i].score > candidates[j].score
+	})
+
+	if limit > 0 {
+		seenKey := make(map[string]bool, limit)
+		for _, c := range candidates {
+			if len(res.picks) >= limit {
+				break
+			}
+			dedupeKey := strings.ToLower(strings.TrimSpace(c.track.Title)) + "|" + strings.ToLower(primaryArtistName(c.track.Artist))
+			if seenKey[dedupeKey] {
+				continue
+			}
+			seenKey[dedupeKey] = true
+			res.picks = append(res.picks, c.track)
+		}
+	}
+	return res
+}
+
+// loadCollaborativeResult loads cached or freshly computed mutual-friend picks for clientID.
+func (s *Server) loadCollaborativeResult(clientID string, limit int) collaborativeResult {
+	cacheKey := "collab:" + clientID
+	if v, ok := s.taste.getCached(cacheKey); ok {
+		if r, ok := v.(collaborativeResult); ok {
+			return r
+		}
+	}
+	empty := collaborativeResult{picks: []TasteTrack{}, trackScores: map[string]float64{}}
+	if s.taste.db == nil {
+		return empty
+	}
+
+	rows, err := s.taste.db.Query(`
+		SELECT client_id, track_id, title, artist, artist_id, album, cover_url, duration_ms, event_type, created_at
+		FROM taste_events
+		ORDER BY created_at DESC
+		LIMIT 1500`)
+	if err != nil {
+		return empty
+	}
+	defer rows.Close()
+
+	events := make([]tasteEventRow, 0, 256)
+	for rows.Next() {
+		var ev tasteEventRow
+		if err := rows.Scan(&ev.clientID, &ev.trackID, &ev.title, &ev.artist, &ev.artistID, &ev.album, &ev.coverURL, &ev.durationMs, &ev.eventType, &ev.createdAt); err != nil {
+			continue
+		}
+		events = append(events, ev)
+	}
+
+	isCached := func(tid string) bool {
+		if s.store == nil {
+			return false
+		}
+		_, _, ok := s.store.GetTrack(tid)
+		return ok
+	}
+
+	res := computeCollaborativePicks(events, clientID, time.Now().UnixMilli(), isCached, limit)
+	s.taste.setCached(cacheKey, res, 5*time.Minute)
+	return res
+}
+
 func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -609,7 +910,20 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ~70% discovery, ~30% favorites interleaved before freshness & diversity pass
+	// Mutual-friend collaborative picks (zero Deezer quota, prioritizes 0ms VPS-cached tracks).
+	collab := s.loadCollaborativeResult(clientID, 12)
+	friendPickIDs := make(map[string]bool, len(collab.picks))
+	for _, t := range collab.picks {
+		friendPickIDs[t.ID] = true
+	}
+
+	// Blend mutual-friend picks into discovery ahead of Deezer tracks, then ~70% discovery / ~30% favorites.
+	if len(collab.picks) > 0 {
+		merged := make([]TasteTrack, 0, len(collab.picks)+len(discovery))
+		merged = append(merged, collab.picks...)
+		merged = append(merged, discovery...)
+		discovery = merged
+	}
 	interleaved := make([]TasteTrack, 0, len(discovery)+len(favorites))
 	di, fi := 0, 0
 	for di < len(discovery) || fi < len(favorites) {
@@ -628,10 +942,17 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		skipCounts:     skipCounts,
 		maxPerArtist:   2,
 	})
+	friendPicksCount := 0
+	for _, t := range result {
+		if friendPickIDs[t.ID] {
+			friendPicksCount++
+		}
+	}
 
 	resp := ForYouResponse{
 		SeedArtists: seedInfo,
 		Tracks:      result,
+		FriendPicks: friendPicksCount,
 		GeneratedAt: time.Now().UnixMilli(),
 	}
 	if len(result) > 0 {
@@ -782,6 +1103,7 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	collab := s.loadCollaborativeResult(clientID, 12)
 	total := float64(len(candidates))
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	shuffled := weightedShuffleTracks(candidates, func(idx int, t TasteTrack) float64 {
@@ -794,6 +1116,9 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		}
 		if completed[t.ID] {
 			w += 0.4
+		}
+		if fs := collab.trackScores[t.ID]; fs > 0 {
+			w += 0.5 * fs // Subtle nudge from mutual friends on this station's vibe.
 		}
 		if s.store != nil {
 			if _, _, ok := s.store.GetTrack(t.ID); ok {
