@@ -105,6 +105,21 @@ func TestScoreYouTubeCandidate_RejectsDifferentSongSameArtistTopic(t *testing.T)
 	}
 }
 
+func TestNeedsOfficialAudioFallback(t *testing.T) {
+	if !needsOfficialAudioFallback(40, 282, 188) {
+		t.Fatalf("expected fallback when top match is 4:42 MV for 3:08 studio track")
+	}
+	if needsOfficialAudioFallback(120, 190, 188) {
+		t.Fatalf("must not run fallback when top match duration is within 15s")
+	}
+	if !needsOfficialAudioFallback(-20, 188, 188) {
+		t.Fatalf("expected fallback when top match score is negative")
+	}
+	if needsOfficialAudioFallback(40, 282, 0) {
+		t.Fatalf("must not run fallback when target duration is unknown")
+	}
+}
+
 func TestContainsWholePhrase(t *testing.T) {
 	norm := normalizeMatchText("MONS - Van Helsing (Slowed + Reverb)")
 	if !containsWholePhrase(norm, "slowed") {
