@@ -378,6 +378,105 @@ func (s *Server) handleTasteRecent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tracks": tracks})
 }
 
+type diversityOptions struct {
+	excluded       map[string]bool
+	recentCooldown map[string]bool
+	skipCounts     map[string]int
+	maxPerArtist   int
+}
+
+// diversifyTracks deduplicates tracks, enforces a skip filter, demotes recently
+// played tracks behind fresh ones, caps tracks per primary artist, and avoids
+// placing the same primary artist back-to-back whenever alternatives exist.
+func diversifyTracks(candidates []TasteTrack, limit int, opts diversityOptions) []TasteTrack {
+	if limit <= 0 || len(candidates) == 0 {
+		return []TasteTrack{}
+	}
+	seen := make(map[string]bool, len(candidates))
+	fresh := make([]TasteTrack, 0, len(candidates))
+	cooldown := make([]TasteTrack, 0)
+
+	for _, t := range candidates {
+		if opts.excluded != nil && opts.excluded[t.ID] {
+			continue
+		}
+		if opts.skipCounts != nil && opts.skipCounts[t.ID] >= 2 {
+			continue
+		}
+		dedupeKey := strings.ToLower(strings.TrimSpace(t.Title)) + "|" + strings.ToLower(primaryArtistName(t.Artist))
+		if seen[t.ID] || seen[dedupeKey] {
+			continue
+		}
+		seen[t.ID] = true
+		seen[dedupeKey] = true
+		if opts.recentCooldown != nil && opts.recentCooldown[t.ID] {
+			cooldown = append(cooldown, t)
+		} else {
+			fresh = append(fresh, t)
+		}
+	}
+
+	out := make([]TasteTrack, 0, limit)
+	artistCounts := make(map[string]int)
+	lastArtist := ""
+
+	pickFrom := func(pool []TasteTrack, respectCap bool, avoidConsecutive bool) []TasteTrack {
+		remaining := make([]TasteTrack, 0, len(pool))
+		for _, t := range pool {
+			if len(out) >= limit {
+				remaining = append(remaining, t)
+				continue
+			}
+			aKey := strings.ToLower(primaryArtistName(t.Artist))
+			if respectCap && opts.maxPerArtist > 0 && aKey != "" && artistCounts[aKey] >= opts.maxPerArtist {
+				remaining = append(remaining, t)
+				continue
+			}
+			if avoidConsecutive && aKey != "" && aKey == lastArtist {
+				remaining = append(remaining, t)
+				continue
+			}
+			out = append(out, t)
+			if aKey != "" {
+				artistCounts[aKey]++
+				lastArtist = aKey
+			}
+		}
+		return remaining
+	}
+
+	// Pass 1: fresh tracks respecting artist cap & no consecutive same artist.
+	// Run iteratively so skipped consecutive tracks can be picked right after another artist plays.
+	remFresh := fresh
+	for len(out) < limit && len(remFresh) > 0 {
+		before := len(out)
+		remFresh = pickFrom(remFresh, true, true)
+		if len(out) == before {
+			break
+		}
+	}
+	// Pass 2: cooldown tracks respecting artist cap & no consecutive same artist.
+	remCool := cooldown
+	for len(out) < limit && len(remCool) > 0 {
+		before := len(out)
+		remCool = pickFrom(remCool, true, true)
+		if len(out) == before {
+			break
+		}
+	}
+	// Pass 3 (graceful relaxation): allow consecutive same-artist still within cap.
+	if len(out) < limit {
+		remFresh = pickFrom(remFresh, true, false)
+		remCool = pickFrom(remCool, true, false)
+	}
+	// Pass 4 (last resort): fill remaining slots without cap so short catalogs aren't empty.
+	if len(out) < limit {
+		pickFrom(remFresh, false, false)
+		pickFrom(remCool, false, false)
+	}
+	return out
+}
+
 func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -416,6 +515,7 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 	}
 	artistScores := make(map[string]*artistAgg)
 	skipCounts := make(map[string]int)
+	playedLast48h := make(map[string]bool)
 	nowMs := float64(time.Now().UnixMilli())
 
 	for rows.Next() {
@@ -427,12 +527,16 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		if ev == "skip" {
 			skipCounts[tid]++
 		}
+		ageHours := (nowMs - float64(createdAt)) / (1000 * 60 * 60)
+		if (ev == "play" || ev == "complete") && ageHours >= 0 && ageHours <= 48 {
+			playedLast48h[tid] = true
+		}
 		primary := primaryArtistName(artist)
 		if primary == "" {
 			continue
 		}
 		key := strings.ToLower(primary)
-		ageDays := math.Max(0, (nowMs-float64(createdAt))/(1000*60*60*24))
+		ageDays := math.Max(0, ageHours/24.0)
 		decay := math.Exp(-ageDays / 21.0)
 		agg, exists := artistScores[key]
 		if !exists {
@@ -504,33 +608,25 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	seen := make(map[string]bool)
-	result := make([]TasteTrack, 0, limit)
-	addTrack := func(t TasteTrack) {
-		if len(result) >= limit || skipCounts[t.ID] >= 2 {
-			return
-		}
-		dedupeKey := strings.ToLower(t.Title) + "|" + strings.ToLower(primaryArtistName(t.Artist))
-		if seen[t.ID] || seen[dedupeKey] {
-			return
-		}
-		seen[t.ID] = true
-		seen[dedupeKey] = true
-		result = append(result, t)
-	}
-
-	// ~70% discovery, ~30% favorites interleaved
+	// ~70% discovery, ~30% favorites interleaved before freshness & diversity pass
+	interleaved := make([]TasteTrack, 0, len(discovery)+len(favorites))
 	di, fi := 0, 0
-	for len(result) < limit && (di < len(discovery) || fi < len(favorites)) {
-		for k := 0; k < 2 && di < len(discovery) && len(result) < limit; k++ {
-			addTrack(discovery[di])
+	for di < len(discovery) || fi < len(favorites) {
+		for k := 0; k < 2 && di < len(discovery); k++ {
+			interleaved = append(interleaved, discovery[di])
 			di++
 		}
-		if fi < len(favorites) && len(result) < limit {
-			addTrack(favorites[fi])
+		if fi < len(favorites) {
+			interleaved = append(interleaved, favorites[fi])
 			fi++
 		}
 	}
+
+	result := diversifyTracks(interleaved, limit, diversityOptions{
+		recentCooldown: playedLast48h,
+		skipCounts:     skipCounts,
+		maxPerArtist:   2,
+	})
 
 	resp := ForYouResponse{
 		SeedArtists: seedInfo,
@@ -572,6 +668,35 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Load recent plays (2h cooldown) and skips for this client so Radio stays fresh.
+	clientID := s.requestClientID(r)
+	skipCounts := make(map[string]int)
+	playedLast2h := make(map[string]bool)
+	if s.taste.db != nil {
+		nowMs := time.Now().UnixMilli()
+		cutoff2h := nowMs - int64(2*time.Hour/time.Millisecond)
+		if rows, err := s.taste.db.Query(`
+			SELECT track_id, event_type, created_at
+			FROM taste_events
+			WHERE client_id = ? AND (event_type = 'skip' OR created_at >= ?)
+			ORDER BY created_at DESC
+			LIMIT 200`, clientID, cutoff2h); err == nil {
+			for rows.Next() {
+				var tid, ev string
+				var createdAt int64
+				if err := rows.Scan(&tid, &ev, &createdAt); err != nil {
+					continue
+				}
+				if ev == "skip" {
+					skipCounts[tid]++
+				} else if (ev == "play" || ev == "complete") && createdAt >= cutoff2h {
+					playedLast2h[tid] = true
+				}
+			}
+			rows.Close()
+		}
+	}
+
 	candidates := s.taste.fetchDeezerTracks(
 		"radio:"+dzID,
 		"https://api.deezer.com/artist/"+dzID+"/radio?limit=25",
@@ -590,17 +715,11 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	seen := make(map[string]bool)
-	out := make([]TasteTrack, 0, limit)
-	for _, t := range candidates {
-		if len(out) >= limit {
-			break
-		}
-		if excluded[t.ID] || seen[t.ID] {
-			continue
-		}
-		seen[t.ID] = true
-		out = append(out, t)
-	}
+	out := diversifyTracks(candidates, limit, diversityOptions{
+		excluded:       excluded,
+		recentCooldown: playedLast2h,
+		skipCounts:     skipCounts,
+		maxPerArtist:   2,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"tracks": out})
 }
