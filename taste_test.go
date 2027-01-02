@@ -261,3 +261,32 @@ func TestDayPartForHourAndBias(t *testing.T) {
 		t.Fatalf("expected neutral 1.0 bias for mismatched vibe, got %f", got)
 	}
 }
+
+func TestNudgeCachedTracks_SubtlePromotionWithoutMutation(t *testing.T) {
+	tracks := []TasteTrack{
+		{ID: "u0", Title: "Top Uncached"},
+		{ID: "u1", Title: "Mid Uncached 1"},
+		{ID: "c2", Title: "Cached Soon"},
+		{ID: "u3", Title: "Mid Uncached 2"},
+		{ID: "c4", Title: "Cached Far"},
+	}
+	origFirst := tracks[0].ID
+
+	out := nudgeCachedTracks(tracks, func(tid string) bool {
+		return tid == "c2" || tid == "c4"
+	}, 0.25)
+
+	if tracks[0].ID != origFirst {
+		t.Fatalf("input slice was mutated")
+	}
+	if len(out) != len(tracks) {
+		t.Fatalf("expected %d tracks, got %d", len(tracks), len(out))
+	}
+	// With bonus=0.25 and step=0.20, c2 moves up ahead of u1, while u0 stays #1 (1.0 > 0.85).
+	if out[0].ID != "u0" {
+		t.Fatalf("expected top uncached track u0 to remain #1, got %q", out[0].ID)
+	}
+	if out[1].ID != "c2" {
+		t.Fatalf("expected cached track c2 to float up to #2, got %q", out[1].ID)
+	}
+}
