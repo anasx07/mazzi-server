@@ -230,3 +230,34 @@ func TestComputeCollaborativePicks_UsesFollowsAndFeaturingArtists(t *testing.T) 
 		t.Fatalf("expected 2 picks from mutual follow+feat overlap, got %d: %+v", len(res.picks), res.picks)
 	}
 }
+
+func TestDayPartForHourAndBias(t *testing.T) {
+	cases := []struct {
+		hour int
+		want string
+	}{
+		{0, "late_night"},
+		{4, "late_night"},
+		{5, "morning"},
+		{11, "morning"},
+		{12, "afternoon"},
+		{17, "afternoon"},
+		{18, "evening"},
+		{22, "evening"},
+		{23, "late_night"},
+	}
+	for _, tc := range cases {
+		if got := dayPartForHour(tc.hour); got != tc.want {
+			t.Fatalf("dayPartForHour(%d) = %q, want %q", tc.hour, got, tc.want)
+		}
+	}
+
+	morningMs := time.Date(2027, 1, 2, 8, 30, 0, 0, time.Local).UnixMilli()
+	nightMs := time.Date(2027, 1, 2, 23, 45, 0, 0, time.Local).UnixMilli()
+	if got := dayPartBias(morningMs, "morning"); got <= 1.0 {
+		t.Fatalf("expected boost for matching morning vibe, got %f", got)
+	}
+	if got := dayPartBias(nightMs, "morning"); got != 1.0 {
+		t.Fatalf("expected neutral 1.0 bias for mismatched vibe, got %f", got)
+	}
+}
