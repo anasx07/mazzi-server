@@ -204,14 +204,21 @@ func scoreYouTubeCandidate(entry ytSearchEntry, artist, title string, targetDura
 	return score
 }
 
-func resolveBestYouTubeURL(tools ToolStatus, artist, title string, targetDurationSec int) (string, bool) {
-	queryText := strings.TrimSpace(artist + " - " + title)
-	if queryText == "-" || queryText == "" {
-		return "", false
+func needsOfficialAudioFallback(bestScore int, bestDuration float64, targetDurationSec int) bool {
+	if targetDurationSec <= 10 {
+		return false
 	}
-	target := fmt.Sprintf("ytsearch8:%s", queryText)
+	if bestScore < 0 || bestDuration <= 0 {
+		return true
+	}
+	return math.Abs(bestDuration-float64(targetDurationSec)) > 15
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func runYtSearch(tools ToolStatus, queryText string, count int, timeout time.Duration, artist, title string, targetDurationSec int) (bestURL string, bestScore int, bestDuration float64) {
+	bestScore = math.MinInt32
+	target := fmt.Sprintf("ytsearch%d:%s", count, queryText)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	args := append([]string{}, tools.YtDlpPrefixArgs...)
@@ -226,16 +233,14 @@ func resolveBestYouTubeURL(tools ToolStatus, artist, title string, targetDuratio
 	cmd.Env = append(os.Environ(), "PYTHONUTF8", "1", "PYTHONIOENCODING", "utf-8")
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
-		return "", false
+		return "", bestScore, 0
 	}
 
 	var dump ytSearchDump
 	if err := json.Unmarshal(out, &dump); err != nil || len(dump.Entries) == 0 {
-		return "", false
+		return "", bestScore, 0
 	}
 
-	bestScore := math.MinInt32
-	bestURL := ""
 	for _, entry := range dump.Entries {
 		id := strings.TrimSpace(entry.ID)
 		if id == "" && strings.TrimSpace(entry.WebpageURL) == "" {
@@ -244,11 +249,32 @@ func resolveBestYouTubeURL(tools ToolStatus, artist, title string, targetDuratio
 		s := scoreYouTubeCandidate(entry, artist, title, targetDurationSec)
 		if s > bestScore {
 			bestScore = s
+			bestDuration = entry.Duration
 			if strings.HasPrefix(entry.WebpageURL, "https://") {
 				bestURL = entry.WebpageURL
 			} else if id != "" {
 				bestURL = "https://www.youtube.com/watch?v=" + id
 			}
+		}
+	}
+	return bestURL, bestScore, bestDuration
+}
+
+func resolveBestYouTubeURL(tools ToolStatus, artist, title string, targetDurationSec int) (string, bool) {
+	queryText := strings.TrimSpace(artist + " - " + title)
+	if queryText == "-" || queryText == "" {
+		return "", false
+	}
+
+	bestURL, bestScore, bestDur := runYtSearch(tools, queryText, 8, 20*time.Second, artist, title, targetDurationSec)
+
+	// If initial search only found a long music video (intro) or poor match,
+	// run a quick fallback search for "{artist} - {title} official audio".
+	if bestURL == "" || needsOfficialAudioFallback(bestScore, bestDur, targetDurationSec) {
+		fallbackQuery := strings.TrimSpace(artist + " - " + title + " official audio")
+		altURL, altScore, _ := runYtSearch(tools, fallbackQuery, 6, 12*time.Second, artist, title, targetDurationSec)
+		if altURL != "" && (bestURL == "" || altScore > bestScore) {
+			bestURL = altURL
 		}
 	}
 
