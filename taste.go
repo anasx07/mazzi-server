@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"sort"
@@ -644,6 +645,50 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// weightedShuffleTracks orders a fresh copy of candidates using Efraimidis–Spirakis
+// weighted random sampling without replacement (key = u^(1/w)).
+// Returning a new slice ensures cached Deezer track slices are never mutated in place.
+func weightedShuffleTracks(candidates []TasteTrack, weightFn func(idx int, t TasteTrack) float64, rng *rand.Rand) []TasteTrack {
+	if len(candidates) <= 1 {
+		out := make([]TasteTrack, len(candidates))
+		copy(out, candidates)
+		return out
+	}
+	if rng == nil {
+		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
+	}
+	type scored struct {
+		track TasteTrack
+		key   float64
+	}
+	items := make([]scored, len(candidates))
+	for i, t := range candidates {
+		w := 1.0
+		if weightFn != nil {
+			w = weightFn(i, t)
+		}
+		if w < 0.05 || math.IsNaN(w) || math.IsInf(w, 0) {
+			w = 0.05
+		}
+		u := rng.Float64()
+		if u < 1e-9 {
+			u = 1e-9
+		}
+		items[i] = scored{
+			track: t,
+			key:   math.Pow(u, 1.0/w),
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].key > items[j].key
+	})
+	out := make([]TasteTrack, len(items))
+	for i, it := range items {
+		out[i] = it.track
+	}
+	return out
+}
+
 func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 	artistID := r.URL.Query().Get("artistId")
 	artistName := r.URL.Query().Get("artistName")
@@ -668,29 +713,51 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load recent plays (2h cooldown) and skips for this client so Radio stays fresh.
+	// Load recent plays (2h cooldown), skips, likes, playlist adds, and completions
+	// in a single query so Radio stays fresh and reflects this listener's taste.
 	clientID := s.requestClientID(r)
 	skipCounts := make(map[string]int)
 	playedLast2h := make(map[string]bool)
+	likeState := make(map[string]bool) // newest like/unlike wins
+	playlistAdded := make(map[string]bool)
+	completed := make(map[string]bool)
 	if s.taste.db != nil {
 		nowMs := time.Now().UnixMilli()
 		cutoff2h := nowMs - int64(2*time.Hour/time.Millisecond)
 		if rows, err := s.taste.db.Query(`
 			SELECT track_id, event_type, created_at
 			FROM taste_events
-			WHERE client_id = ? AND (event_type = 'skip' OR created_at >= ?)
+			WHERE client_id = ? AND (event_type IN ('skip', 'like', 'unlike', 'playlist_add', 'complete') OR created_at >= ?)
 			ORDER BY created_at DESC
-			LIMIT 200`, clientID, cutoff2h); err == nil {
+			LIMIT 300`, clientID, cutoff2h); err == nil {
 			for rows.Next() {
 				var tid, ev string
 				var createdAt int64
 				if err := rows.Scan(&tid, &ev, &createdAt); err != nil {
 					continue
 				}
-				if ev == "skip" {
+				switch ev {
+				case "skip":
 					skipCounts[tid]++
-				} else if (ev == "play" || ev == "complete") && createdAt >= cutoff2h {
-					playedLast2h[tid] = true
+				case "like":
+					if _, set := likeState[tid]; !set {
+						likeState[tid] = true
+					}
+				case "unlike":
+					if _, set := likeState[tid]; !set {
+						likeState[tid] = false
+					}
+				case "playlist_add":
+					playlistAdded[tid] = true
+				case "complete":
+					completed[tid] = true
+					if createdAt >= cutoff2h {
+						playedLast2h[tid] = true
+					}
+				case "play":
+					if createdAt >= cutoff2h {
+						playedLast2h[tid] = true
+					}
 				}
 			}
 			rows.Close()
@@ -715,7 +782,28 @@ func (s *Server) handleRadio(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	out := diversifyTracks(candidates, limit, diversityOptions{
+	total := float64(len(candidates))
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	shuffled := weightedShuffleTracks(candidates, func(idx int, t TasteTrack) float64 {
+		w := 1.0
+		if total > 0 {
+			w += 0.25 * (1.0 - float64(idx)/total)
+		}
+		if likeState[t.ID] || playlistAdded[t.ID] {
+			w += 0.9
+		}
+		if completed[t.ID] {
+			w += 0.4
+		}
+		if s.store != nil {
+			if _, _, ok := s.store.GetTrack(t.ID); ok {
+				w += 0.35
+			}
+		}
+		return w
+	}, rng)
+
+	out := diversifyTracks(shuffled, limit, diversityOptions{
 		excluded:       excluded,
 		recentCooldown: playedLast2h,
 		skipCounts:     skipCounts,
