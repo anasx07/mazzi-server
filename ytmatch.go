@@ -168,6 +168,7 @@ func scoreYouTubeCandidate(entry ytSearchEntry, artist, title string, targetDura
 		}
 	}
 
+	normReqTitle := normalizeMatchText(title)
 	tTokens := matchTokens(title)
 	if len(tTokens) > 0 {
 		matched := 0
@@ -176,7 +177,19 @@ func scoreYouTubeCandidate(entry ytSearchEntry, artist, title string, targetDura
 				matched++
 			}
 		}
-		score += (matched * 30) / len(tTokens)
+		if matched == 0 {
+			// Different song by the same artist (even on a "- Topic" channel with matching duration)
+			// must never outrank an actual title match.
+			score -= 100
+		} else {
+			score += (matched * 35) / len(tTokens)
+			if matched*2 < len(tTokens) {
+				score -= 35
+			}
+			if normReqTitle != "" && containsWholePhrase(normTitle, normReqTitle) {
+				score += 20
+			}
+		}
 	}
 
 	// 6. View count tie-breaker (0..15)

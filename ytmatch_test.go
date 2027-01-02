@@ -82,6 +82,29 @@ func TestScoreYouTubeCandidate_PrefersTopicAndExactDuration(t *testing.T) {
 	}
 }
 
+func TestScoreYouTubeCandidate_RejectsDifferentSongSameArtistTopic(t *testing.T) {
+	rightSong := ytSearchEntry{
+		ID:        "kan1",
+		Title:     "Fat Mizzo - Kan Drik (Official Music Video)",
+		Channel:   "Fat Mizzo",
+		Duration:  205,
+		ViewCount: 2_500_000,
+	}
+	wrongSong := ytSearchEntry{
+		ID:        "kurt1",
+		Title:     "KURT",
+		Channel:   "Fat Mizzo - Topic",
+		Duration:  189,
+		ViewCount: 1_000_000,
+	}
+
+	sRight := scoreYouTubeCandidate(rightSong, "Fat Mizzo", "Kan Drik", 188)
+	sWrong := scoreYouTubeCandidate(wrongSong, "Fat Mizzo", "Kan Drik", 188)
+	if sRight <= sWrong+50 {
+		t.Fatalf("expected Kan Drik (%d) >> KURT (%d)", sRight, sWrong)
+	}
+}
+
 func TestContainsWholePhrase(t *testing.T) {
 	norm := normalizeMatchText("MONS - Van Helsing (Slowed + Reverb)")
 	if !containsWholePhrase(norm, "slowed") {
