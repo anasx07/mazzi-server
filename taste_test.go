@@ -188,3 +188,45 @@ func TestComputeCollaborativePicks_MutualFriendsAndCachePriority(t *testing.T) {
 		t.Fatalf("expected trackScores to include friend-endorsed t_seen for radio boost")
 	}
 }
+
+func TestSplitArtists(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"Bayadis, Inkonnu & Tchubi", []string{"Bayadis", "Inkonnu", "Tchubi"}},
+		{"Drake feat. Travis Scott", []string{"Drake", "Travis Scott"}},
+		{"ElGrandeToto (ft. Stormy) × Mons", []string{"ElGrandeToto", "Stormy", "Mons"}},
+		{"Stormy, Stormy, Mons", []string{"Stormy", "Mons"}},
+		{"Solo Artist", []string{"Solo Artist"}},
+	}
+	for _, tc := range cases {
+		got := splitArtists(tc.in)
+		if len(got) != len(tc.want) {
+			t.Fatalf("splitArtists(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("splitArtists(%q)[%d] = %q, want %q", tc.in, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+func TestComputeCollaborativePicks_UsesFollowsAndFeaturingArtists(t *testing.T) {
+	now := time.Now().UnixMilli()
+	events := []tasteEventRow{
+		// Friend liked a collab featuring "Stormy" and completed a new track by "Mons".
+		{clientID: "friend", trackID: "t_collab", title: "Collab", artist: "Bayadis feat. Stormy", eventType: "like", createdAt: now - 1000},
+		{clientID: "friend", trackID: "t_mons", title: "Mons Gem", artist: "Mons", eventType: "complete", createdAt: now - 2000},
+	}
+	// Target user has zero plays yet, only explicitly follows Bayadis & Stormy.
+	follows := map[string][]string{
+		"me": {"Bayadis", "Stormy"},
+	}
+
+	res := computeCollaborativePicks(events, "me", now, nil, 5, follows)
+	if len(res.picks) != 2 {
+		t.Fatalf("expected 2 picks from mutual follow+feat overlap, got %d: %+v", len(res.picks), res.picks)
+	}
+}

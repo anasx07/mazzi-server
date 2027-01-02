@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,6 +134,8 @@ func cleanDeezerID(raw string) string {
 	return s
 }
 
+var artistSplitRe = regexp.MustCompile(`(?i)\s*(?:,|&|×|;|\bfeat\.?|\bft\.?|\bfeaturing|\bwith|\bx)\s*`)
+
 func primaryArtistName(raw string) string {
 	s := strings.TrimSpace(raw)
 	for _, sep := range []string{",", "&", "×", " feat.", " ft."} {
@@ -141,6 +144,35 @@ func primaryArtistName(raw string) string {
 		}
 	}
 	return strings.TrimSpace(s)
+}
+
+// splitArtists extracts the primary artist (index 0) and any featured collaborators
+// from strings like "Bayadis, Inkonnu & Tchubi" or "Drake feat. Travis Scott".
+// Returns unique artists preserving order, capped at 6 to avoid noisy credits.
+func splitArtists(raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	parts := artistSplitRe.Split(s, -1)
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		name := strings.TrimSpace(strings.Trim(p, "()[]"))
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return out
 }
 
 func (e *TasteEngine) resolveArtistID(artistID, artistName string) string {
@@ -530,16 +562,28 @@ func positiveCosineSim(a, b map[string]float64) (float64, int) {
 	return dot / (math.Sqrt(normA) * math.Sqrt(normB)), overlap
 }
 
+const (
+	followedArtistBonus  = 4.0 // Explicit follow carries strong positive affinity.
+	featuredArtistFactor = 0.5 // Featuring artists earn half weight vs. primary artist.
+)
+
 // computeCollaborativePicks finds mutual friends (cosine artist overlap >= 0.15 with >= 2 shared artists)
 // and ranks tracks those friends liked, added to playlists, or completed.
 // Returned picks exclude tracks targetClientID has already played/liked or skipped >= 2 times.
 // No friend identities are ever exposed in the returned tracks.
-func computeCollaborativePicks(events []tasteEventRow, targetClientID string, nowMs int64, isCached func(string) bool, limit int) collaborativeResult {
+func computeCollaborativePicks(events []tasteEventRow, targetClientID string, nowMs int64, isCached func(string) bool, limit int, followsByClient ...map[string][]string) collaborativeResult {
 	res := collaborativeResult{
 		picks:       []TasteTrack{},
 		trackScores: make(map[string]float64),
 	}
-	if len(events) == 0 || targetClientID == "" {
+	if targetClientID == "" {
+		return res
+	}
+	var follows map[string][]string
+	if len(followsByClient) > 0 {
+		follows = followsByClient[0]
+	}
+	if len(events) == 0 && len(follows) == 0 {
 		return res
 	}
 
@@ -572,9 +616,14 @@ func computeCollaborativePicks(events []tasteEventRow, targetClientID string, no
 		}
 		ageDays := math.Max(0, float64(nowMs-ev.createdAt)/(1000*60*60*24))
 		decay := math.Exp(-ageDays / 21.0)
-		aKey := strings.ToLower(primaryArtistName(ev.artist))
-		if aKey != "" {
-			artistVecs[ev.clientID][aKey] += eventWeight(ev.eventType) * decay
+		baseW := eventWeight(ev.eventType) * decay
+		for idx, aName := range splitArtists(ev.artist) {
+			aKey := strings.ToLower(aName)
+			factor := 1.0
+			if idx > 0 {
+				factor = featuredArtistFactor
+			}
+			artistVecs[ev.clientID][aKey] += baseW * factor
 		}
 
 		// Track best available metadata for each track ID.
@@ -632,6 +681,19 @@ func computeCollaborativePicks(events []tasteEventRow, targetClientID string, no
 			fe.score += 3.0 * decay
 		case "complete":
 			fe.score += 2.0 * decay
+		}
+	}
+
+	// Seed explicit artist follows into each client's affinity vector.
+	for cid, names := range follows {
+		if _, ok := artistVecs[cid]; !ok {
+			artistVecs[cid] = make(map[string]float64, len(names))
+		}
+		for _, n := range names {
+			aKey := strings.ToLower(primaryArtistName(n))
+			if aKey != "" {
+				artistVecs[cid][aKey] += followedArtistBonus
+			}
 		}
 	}
 
@@ -774,7 +836,20 @@ func (s *Server) loadCollaborativeResult(clientID string, limit int) collaborati
 		return ok
 	}
 
-	res := computeCollaborativePicks(events, clientID, time.Now().UnixMilli(), isCached, limit)
+	followsByClient := make(map[string][]string)
+	if s.store != nil && s.store.db != nil {
+		if fRows, err := s.store.db.Query(`SELECT client_id, artist_name FROM client_artist_follows`); err == nil {
+			for fRows.Next() {
+				var cid, name string
+				if err := fRows.Scan(&cid, &name); err == nil && strings.TrimSpace(name) != "" {
+					followsByClient[cid] = append(followsByClient[cid], name)
+				}
+			}
+			fRows.Close()
+		}
+	}
+
+	res := computeCollaborativePicks(events, clientID, time.Now().UnixMilli(), isCached, limit, followsByClient)
 	s.taste.setCached(cacheKey, res, 5*time.Minute)
 	return res
 }
@@ -833,22 +908,59 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 		if (ev == "play" || ev == "complete") && ageHours >= 0 && ageHours <= 48 {
 			playedLast48h[tid] = true
 		}
-		primary := primaryArtistName(artist)
-		if primary == "" {
-			continue
-		}
-		key := strings.ToLower(primary)
 		ageDays := math.Max(0, ageHours/24.0)
 		decay := math.Exp(-ageDays / 21.0)
-		agg, exists := artistScores[key]
-		if !exists {
-			agg = &artistAgg{name: primary, id: artistID}
-			artistScores[key] = agg
+		baseW := eventWeight(ev) * decay
+		for idx, aName := range splitArtists(artist) {
+			key := strings.ToLower(aName)
+			agg, exists := artistScores[key]
+			if !exists {
+				agg = &artistAgg{name: aName}
+				if idx == 0 {
+					agg.id = artistID
+				}
+				artistScores[key] = agg
+			}
+			if idx == 0 && agg.id == "" && artistID != "" {
+				agg.id = artistID
+			}
+			factor := 1.0
+			if idx > 0 {
+				factor = featuredArtistFactor
+			}
+			agg.score += baseW * factor
 		}
-		if agg.id == "" && artistID != "" {
-			agg.id = artistID
+	}
+
+	// Fold in explicitly followed artists so brand-new users and favorites get an instant boost.
+	if s.store != nil && s.store.db != nil {
+		if fRows, err := s.store.db.Query(`
+			SELECT artist_id, artist_name
+			FROM client_artist_follows
+			WHERE client_id = ?
+			ORDER BY created_at DESC
+			LIMIT 50`, clientID); err == nil {
+			for fRows.Next() {
+				var fID, fName string
+				if err := fRows.Scan(&fID, &fName); err != nil {
+					continue
+				}
+				primary := primaryArtistName(fName)
+				if primary == "" {
+					continue
+				}
+				key := strings.ToLower(primary)
+				agg, exists := artistScores[key]
+				if !exists {
+					agg = &artistAgg{name: primary, id: fID}
+					artistScores[key] = agg
+				} else if agg.id == "" && fID != "" {
+					agg.id = fID
+				}
+				agg.score += followedArtistBonus
+			}
+			fRows.Close()
 		}
-		agg.score += eventWeight(ev) * decay
 	}
 
 	sorted := make([]*artistAgg, 0, len(artistScores))
