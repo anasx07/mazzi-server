@@ -228,6 +228,9 @@ func (s *Server) handleFollowArtist(w http.ResponseWriter, r *http.Request) {
 	)
 	// Seed latest release in background so first follow never spams old releases
 	go s.seedArtistReleaseState(artistID)
+	if s.taste != nil {
+		s.taste.invalidateForYou(me)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "artistId": artistID, "following": true})
 }
 
@@ -235,5 +238,8 @@ func (s *Server) handleUnfollowArtist(w http.ResponseWriter, r *http.Request) {
 	me := s.requestClientID(r)
 	artistID := strings.TrimSpace(r.PathValue("id"))
 	_, _ = s.store.db.Exec(`DELETE FROM client_artist_follows WHERE client_id = ? AND artist_id = ?`, me, artistID)
+	if s.taste != nil {
+		s.taste.invalidateForYou(me)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "artistId": artistID, "following": false})
 }
