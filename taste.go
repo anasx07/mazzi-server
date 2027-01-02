@@ -903,6 +903,42 @@ func (s *Server) loadCollaborativeResult(clientID string, limit int) collaborati
 	return res
 }
 
+// nudgeCachedTracks applies a subtle position-based ranking bonus to tracks already
+// cached on the VPS so they float upward for 0ms instant playback without burying
+// fresh uncached discovery tracks. Returns a fresh slice (never mutates input).
+func nudgeCachedTracks(tracks []TasteTrack, isCached func(string) bool, bonus float64) []TasteTrack {
+	if len(tracks) <= 1 || isCached == nil || bonus <= 0 {
+		out := make([]TasteTrack, len(tracks))
+		copy(out, tracks)
+		return out
+	}
+	type ranked struct {
+		track TasteTrack
+		idx   int
+		score float64
+	}
+	n := float64(len(tracks))
+	items := make([]ranked, len(tracks))
+	for i, t := range tracks {
+		score := 1.0 - float64(i)/n
+		if isCached(t.ID) {
+			score += bonus
+		}
+		items[i] = ranked{track: t, idx: i, score: score}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].score != items[j].score {
+			return items[i].score > items[j].score
+		}
+		return items[i].idx < items[j].idx
+	})
+	out := make([]TasteTrack, len(items))
+	for i, it := range items {
+		out[i] = it.track
+	}
+	return out
+}
+
 func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 	limit := 20
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -1101,6 +1137,13 @@ func (s *Server) handleTasteForYou(w http.ResponseWriter, r *http.Request) {
 			interleaved = append(interleaved, favorites[fi])
 			fi++
 		}
+	}
+
+	if s.store != nil {
+		interleaved = nudgeCachedTracks(interleaved, func(tid string) bool {
+			_, _, ok := s.store.GetTrack(tid)
+			return ok
+		}, 0.25)
 	}
 
 	result := diversifyTracks(interleaved, limit, diversityOptions{
